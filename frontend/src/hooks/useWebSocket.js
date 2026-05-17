@@ -20,10 +20,12 @@ export function useWebSocket(url) {
 
   // Data
   const [transcript, setTranscript] = useState('');    // last STT result
-  const [response, setResponse] = useState('');        // Gemini's response (streamed)
+  const [response, setResponse] = useState('');        // Claude's response (streamed)
   const [toolCalls, setToolCalls] = useState([]);      // {tool, input, result}
   const [integrations, setIntegrations] = useState({}); // from STATUS message
   const [error, setError] = useState(null);
+  const [messages, setMessages] = useState([]);         // persistent chat history
+  const pendingToolsRef = useRef([]);                   // tools used in current turn
 
   // TTS audio callback — set by App.jsx
   const onTtsAudioRef = useRef(null);
@@ -33,6 +35,10 @@ export function useWebSocket(url) {
   /* ── Send message ─────────────────────────────────── */
   const send = useCallback((msg) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
+      if (msg.type === 'text_input' && msg.data?.text) {
+        setMessages(prev => [...prev, { role: 'user', text: msg.data.text, ts: Date.now() }]);
+        pendingToolsRef.current = [];
+      }
       wsRef.current.send(JSON.stringify(msg));
     }
   }, []);
@@ -105,6 +111,7 @@ export function useWebSocket(url) {
           setTranscript('');
           setResponse('');
           setToolCalls([]);
+          pendingToolsRef.current = [];
         }
         break;
 
@@ -115,6 +122,9 @@ export function useWebSocket(url) {
       case 'transcript':
         setTranscript(data.text || '');
         if (data.empty) setState('idle');
+        else if (data.text) {
+          setMessages(prev => [...prev, { role: 'user', text: data.text, ts: Date.now() }]);
+        }
         break;
 
       case 'thinking':
@@ -130,6 +140,7 @@ export function useWebSocket(url) {
           result: null,
           ts: Date.now(),
         }]);
+        pendingToolsRef.current = [...pendingToolsRef.current, { tool: data.tool }];
         break;
 
       case 'tool_result':
@@ -171,7 +182,16 @@ export function useWebSocket(url) {
         break;
 
       case 'response_done':
-        if (data.text) setResponse(data.text);
+        if (data.text) {
+          setResponse(data.text);
+          setMessages(prev => [...prev, {
+            role: 'jarvis',
+            text: data.text,
+            ts: Date.now(),
+            tools: pendingToolsRef.current.slice(),
+          }]);
+          pendingToolsRef.current = [];
+        }
         if (!data.cancelled) setState('idle'); // will become 'speaking' if TTS follows
         else setState('idle');
         break;
@@ -205,6 +225,22 @@ export function useWebSocket(url) {
     }
   }, []);
 
+  /* ── Load persistent history on mount ────────────────── */
+  useEffect(() => {
+    fetch('http://localhost:8000/history?limit=200')
+      .then(r => r.json())
+      .then(res => {
+        if (res.messages?.length) {
+          setMessages(res.messages.map(m => ({
+            role: m.role === 'jarvis' ? 'jarvis' : 'user',
+            text: m.text,
+            ts: new Date(m.ts).getTime(),
+          })));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   /* ── Lifecycle ────────────────────────────────────── */
   useEffect(() => {
     connect();
@@ -236,6 +272,7 @@ export function useWebSocket(url) {
     response,
     toolCalls,
     integrations,
+    messages,
     error,
     send,
     onTtsAudioRef,

@@ -3,8 +3,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 
 /**
  * SettingsPanel — slide-out panel with two tabs:
- *   1. Preferences  — configure default apps (notes, calendar, etc.)
- *   2. Profile       — manage email accounts, contacts, facts, work, routines
+ *   1. Preferences — configure default apps (notes, calendar, etc.)
+ *   2. My Profile  — manage email accounts, contacts, facts, work, routines
  */
 
 const API_BASE = 'http://localhost:8000';
@@ -446,72 +446,8 @@ function EditableField({ label, value, onSave }) {
 }
 
 
-/* ─────────────────────────── SYSTEM TAB ──────────────────── */
-const INTEGRATION_META = {
-  gemini:        { label: 'Gemini AI',     icon: '🧠' },
-  tts:           { label: 'Text-to-Speech',icon: '🔊' },
-  whisper:       { label: 'Whisper STT',   icon: '🎤' },
-  screen_vision: { label: 'Screen Vision', icon: '👁' },
-  filesystem:    { label: 'File System',   icon: '📁' },
-  terminal:      { label: 'Terminal',      icon: '💻' },
-  browser:       { label: 'Browser Agent', icon: '🌐' },
-};
-
-const HEALTH_THEME = {
-  ok:           { bg: 'rgba(0,200,100,0.06)', border: 'rgba(0,200,100,0.2)', color: '#55cc99', dot: '#00e676', label: 'Active' },
-  failed:       { bg: 'rgba(255,60,60,0.06)', border: 'rgba(255,80,80,0.2)', color: '#ff8888', dot: '#ff4444', label: 'Error' },
-  unconfigured: { bg: 'rgba(255,255,255,0.02)', border: 'rgba(255,255,255,0.05)', color: '#445566', dot: '#334455', label: 'Not configured' },
-};
-
-function SystemTab({ integrations = {} }) {
-  // Filter out calendar and email
-  const keys = Object.keys(INTEGRATION_META);
-
-  return (
-    <>
-      <div style={s.subtitle}>
-        Live health status of JARVIS subsystems. Green = active and verified.
-      </div>
-      {keys.map(key => {
-        const meta = INTEGRATION_META[key];
-        const info = integrations[key];
-        let svcStatus = 'unconfigured';
-        let tooltip = 'Not checked yet';
-        if (info && typeof info === 'object') {
-          svcStatus = info.status || 'unconfigured';
-          tooltip = info.message || '';
-        } else if (info === true) {
-          svcStatus = 'ok';
-          tooltip = 'Available';
-        }
-        const theme = HEALTH_THEME[svcStatus] || HEALTH_THEME.unconfigured;
-
-        return (
-          <div key={key} style={{
-            ...s.card,
-            background: theme.bg,
-            borderColor: theme.border,
-          }}>
-            <span style={{ width: 8, height: 8, borderRadius: '50%', background: theme.dot, flexShrink: 0 }} />
-            <div style={s.cardInfo}>
-              <div style={{ ...s.cardMain, color: theme.color }}>
-                {meta.icon} {meta.label}
-              </div>
-              <div style={s.cardSub}>{tooltip}</div>
-            </div>
-            <span style={{ fontFamily: 'monospace', fontSize: 9, color: theme.color, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-              {theme.label}
-            </span>
-          </div>
-        );
-      })}
-    </>
-  );
-}
-
-
 /* ─────────────────────── MAIN COMPONENT ─────────────────── */
-export default function SettingsPanel({ open, onClose, integrations }) {
+export default function SettingsPanel({ open, onClose }) {
   const [activeTab, setActiveTab] = useState('preferences');
 
   return (
@@ -541,23 +477,17 @@ export default function SettingsPanel({ open, onClose, integrations }) {
             <button style={s.tab(activeTab === 'profile')} onClick={() => setActiveTab('profile')}>
               My Profile
             </button>
-            <button style={s.tab(activeTab === 'system')} onClick={() => setActiveTab('system')}>
-              System
-            </button>
           </div>
 
           {/* Tab content */}
           {activeTab === 'preferences' && <PreferencesTab />}
           {activeTab === 'profile' && <ProfileTab />}
-          {activeTab === 'system' && <SystemTab integrations={integrations} />}
 
           <hr style={s.divider} />
           <div style={s.footer}>
             {activeTab === 'preferences'
               ? 'Changes are saved instantly and take effect on your next command.'
-              : activeTab === 'profile'
-              ? 'Profile info is injected into every AI conversation. JARVIS will also learn new facts automatically.'
-              : 'Health checks run on startup. Re-check in the backend if something looks wrong.'}
+              : 'Profile info is injected into every AI conversation. JARVIS will also learn new facts automatically.'}
           </div>
         </motion.div>
       )}

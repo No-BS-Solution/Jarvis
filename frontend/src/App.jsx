@@ -67,7 +67,7 @@ const styles = {
 export default function App() {
   const {
     status, state, transcript, response, toolCalls,
-    integrations, error, send, onTtsAudioRef, onStopTtsRef,
+    integrations, messages, error, send, onTtsAudioRef, onStopTtsRef,
   } = useWebSocket('ws://localhost:8000/ws');
 
   const [panelOpen, setPanelOpen] = useState(false);
@@ -220,8 +220,8 @@ export default function App() {
       {/* Persistent Holograms (Reminders, Notes, Previous Tasks) */}
       <PersistentHolograms toolCalls={toolCalls} />
 
-      {/* Status bar (top right — minimal) */}
-      <StatusBar connectionStatus={status} />
+      {/* Status bar (top right — connection + service health dots) */}
+      <StatusBar connectionStatus={status} integrations={integrations} />
 
       {/* Panel toggle */}
       <button
@@ -230,7 +230,7 @@ export default function App() {
         onMouseEnter={e => e.target.style.borderColor = 'rgba(0,150,255,0.4)'}
         onMouseLeave={e => e.target.style.borderColor = 'rgba(255,255,255,0.1)'}
       >
-        {panelOpen ? '✕ Close' : '☰ History'}
+        {panelOpen ? '✕ Close' : '☰ Chat'}
       </button>
 
       {/* Settings toggle */}
@@ -244,10 +244,10 @@ export default function App() {
       </button>
 
       {/* Context panel (side left) */}
-      <ContextPanel open={panelOpen} toolCalls={toolCalls} />
+      <ContextPanel open={panelOpen} messages={messages} />
 
       {/* Settings panel (side right) */}
-      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} integrations={integrations} />
+      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       {/* Main content — orb sits behind transcript */}
       <div style={styles.main}>

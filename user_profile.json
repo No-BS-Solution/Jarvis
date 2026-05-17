@@ -1,1 +1,48 @@
-{"facts": [{"fact": "Remember to buy milk", "learned_at": "2026-03-25T09:40:00"}]}
+{
+  "facts": [
+    {
+      "fact": "Remember to buy milk",
+      "learned_at": "2026-03-25T09:40:00"
+    }
+  ],
+  "contacts": [],
+  "accounts": {
+    "social": [],
+    "streaming": [],
+    "email": [
+      {
+        "address": "sekenikola@gmail.com",
+        "provider": "gmail",
+        "default": true,
+        "label": "personsal"
+      },
+      {
+        "address": "johnnyblue1983@gmail.com",
+        "provider": "gmail",
+        "default": false,
+        "label": "johhny"
+      }
+    ],
+    "messaging": []
+  },
+  "routines": {
+    "workout": "",
+    "commute": "",
+    "work_hours": "07:00-15:00",
+    "morning_routine": "",
+    "sleep_time": "23:00",
+    "wake_time": "7:00"
+  },
+  "locations": {
+    "office": "Ljubljana",
+    "home": "Ljubljana, Rusjanov trg",
+    "favorites": []
+  },
+  "work": {
+    "title": "Product design engineer",
+    "company": "HTEC",
+    "field": "",
+    "skills": [],
+    "projects": []
+  }
+}
