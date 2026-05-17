@@ -30,7 +30,8 @@ from fastapi.staticfiles import StaticFiles
 from config import cfg
 from preferences import get_preferences, set_preferences, get_schema as get_pref_schema
 from user_profile import get_profile, update_profile, learn_fact as profile_learn_fact, add_email_account as profile_add_email, add_contact as profile_add_contact, remove_fact as profile_remove_fact
-from brain.gemini import GeminiBrain
+from chat_history import append as history_append, get_history
+from brain.claude import ClaudeBrain as GeminiBrain
 from brain.memory import SessionMemory
 from audio.listener import WhisperListener
 from audio.speaker import TTSSpeaker
@@ -315,6 +316,13 @@ async def api_get_context_data():
         "ts": _now()
     }
 
+# ── Chat History API ─────────────────────────────────────
+@app.get("/history")
+async def api_get_history(limit: int = 200):
+    """Return persistent chat history (user + JARVIS turns)."""
+    return {"messages": get_history(limit), "ts": _now()}
+
+
 # ── User Profile API ─────────────────────────────────────────
 @app.get("/profile")
 async def api_get_profile():
@@ -540,8 +548,9 @@ async def _process_query(ws: WebSocket, user_text: str):
         # 1. Tell UI we're thinking
         await manager.send(ws, MsgType.THINKING, {"query": user_text})
 
-        # 2. Add user message to memory
+        # 2. Add user message to memory + persistent history
         memory.add_user_message(user_text)
+        history_append('user', user_text)
 
         # 3. Run Gemini with tool loop
         # Set up browser step callback to send progress to frontend
@@ -575,8 +584,9 @@ async def _process_query(ws: WebSocket, user_text: str):
             elif event["type"] == "text_done":
                 full_response = event["text"]
 
-        # 4. Save assistant response to memory
+        # 4. Save assistant response to memory + persistent history
         memory.add_assistant_message(full_response)
+        history_append('jarvis', full_response)
 
         await manager.send(ws, MsgType.RESPONSE_DONE, {"text": full_response})
 

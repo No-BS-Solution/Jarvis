@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 
 log = logging.getLogger("jarvis.tools.app_control")
@@ -61,6 +62,70 @@ async def _run_shell(cmd: str) -> str:
         proc.kill()
         return "Error: command timed out"
     return stdout.decode().strip()
+
+
+async def _run_command(args: list[str]) -> str:
+    """Run a command via exec (no shell — safe against injection)."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=COMMAND_TIMEOUT)
+        return stdout.decode().strip()
+    except (asyncio.TimeoutError, FileNotFoundError):
+        return ""
+
+
+async def _search_installed_apps(query: str | None = None) -> str:
+    """Find installed .app bundles via Spotlight (mdfind) with find fallback."""
+    if query:
+        mdfind_query = (
+            f"kMDItemContentType == 'com.apple.application-bundle'"
+            f" && kMDItemDisplayName == '*{query}*'cd"
+        )
+    else:
+        mdfind_query = "kMDItemContentType == 'com.apple.application-bundle'"
+
+    result = await _run_command(["mdfind", mdfind_query])
+
+    if not result:
+        # Fallback: scan standard app directories
+        home = os.path.expanduser("~")
+        search_dirs = [
+            "/Applications",
+            f"{home}/Applications",
+            "/System/Applications",
+            "/System/Applications/Utilities",
+        ]
+        pattern = f"*{query}*.app" if query else "*.app"
+        parts: list[str] = []
+        for d in search_dirs:
+            r = await _run_command(
+                ["find", d, "-maxdepth", "3", "-iname", pattern, "-type", "d"]
+            )
+            if r:
+                parts.extend(r.split("\n"))
+        result = "\n".join(parts)
+
+    if not result:
+        return f"No installed apps found matching '{query}'." if query else "No installed apps found."
+
+    names = sorted(
+        {
+            os.path.basename(p).removesuffix(".app")
+            for p in result.split("\n")
+            if p.strip().endswith(".app")
+        },
+        key=str.lower,
+    )
+
+    if not names:
+        return f"No installed apps found matching '{query}'." if query else "No installed apps found."
+
+    label = f"matching '{query}' " if query else ""
+    return f"Installed apps {label}({len(names)}):\n" + "\n".join(f"  • {n}" for n in names)
 
 
 def _sanitize(name: str) -> str:
@@ -126,6 +191,9 @@ async def control_app(action: str, app_name: str | None = None) -> str:
     if action == "frontmost":
         return await _get_frontmost_app()
 
+    if action == "search":
+        return await _search_installed_apps(app_name or None)
+
     # ── Actions that need an app name ─────────────────────
     if not app_name:
         return "Error: app_name is required for this action."
@@ -156,7 +224,7 @@ async def control_app(action: str, app_name: str | None = None) -> str:
     else:
         return (
             f"Unknown action: '{action}'. "
-            f"Available: open, close, focus, minimize, maximize, fullscreen, hide, list, frontmost"
+            f"Available: open, close, focus, minimize, maximize, fullscreen, hide, list, frontmost, search"
         )
 
 

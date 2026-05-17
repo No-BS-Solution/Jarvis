@@ -1,97 +1,49 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 
-/**
- * ContextPanel — collapsible side panel showing last tool results.
- * Shows screenshots, calendar data, terminal output, etc.
- */
-
-const styles = {
-  overlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    width: 340,
-    height: '100%',
-    background: 'rgba(8,10,18,0.95)',
-    borderRight: '1px solid rgba(255,255,255,0.06)',
-    backdropFilter: 'blur(20px)',
-    zIndex: 5,
-    overflowY: 'auto',
-    padding: '60px 16px 16px',
-  },
-  title: {
-    fontFamily: 'monospace',
-    fontSize: 10,
-    letterSpacing: 2,
-    textTransform: 'uppercase',
-    color: '#556677',
-    marginBottom: 16,
-  },
-  card: {
-    background: 'rgba(255,255,255,0.02)',
-    border: '1px solid rgba(255,255,255,0.06)',
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 10,
-  },
-  toolName: {
-    fontFamily: 'monospace',
-    fontSize: 11,
-    color: '#0af',
-    marginBottom: 6,
-    display: 'flex',
-    alignItems: 'center',
-    gap: 6,
-  },
-  input: {
-    fontFamily: 'monospace',
-    fontSize: 11,
-    color: '#667788',
-    marginBottom: 6,
-    wordBreak: 'break-all',
-  },
-  result: {
-    fontFamily: 'monospace',
-    fontSize: 11,
-    color: '#99aabb',
-    whiteSpace: 'pre-wrap',
-    wordBreak: 'break-word',
-    maxHeight: 200,
-    overflowY: 'auto',
-    lineHeight: 1.5,
-  },
-  emptyState: {
-    fontFamily: 'monospace',
-    fontSize: 12,
-    color: '#334455',
-    textAlign: 'center',
-    marginTop: 60,
-  },
-  spinner: {
-    display: 'inline-block',
-    width: 8,
-    height: 8,
-    borderRadius: '50%',
-    border: '1.5px solid transparent',
-    borderTopColor: '#0af',
-  },
-};
+const SKILLS = [
+  { icon: '📸', label: 'Screen' },
+  { icon: '🌐', label: 'Browser' },
+  { icon: '📁', label: 'Files' },
+  { icon: '💻', label: 'Terminal' },
+  { icon: '📅', label: 'Calendar' },
+  { icon: '📧', label: 'Email' },
+  { icon: '📝', label: 'Notes' },
+  { icon: '🔍', label: 'Search' },
+  { icon: '🔔', label: 'Reminders' },
+  { icon: '🎵', label: 'Music' },
+  { icon: '🗺️', label: 'Maps' },
+  { icon: '👁', label: 'Vision' },
+];
 
 const TOOL_ICONS = {
   take_screenshot: '📸',
   get_calendar_events: '📅',
   get_emails: '📧',
   read_file: '📄',
+  write_file: '✍️',
   list_directory: '📁',
   run_terminal_command: '💻',
   open_browser: '🌐',
   browser_search: '🔍',
   browser_agent: '🤖',
   create_note: '📝',
+  set_reminder: '🔔',
+  web_search: '🔍',
+  get_weather: '🌤',
+  open_app: '📱',
+  play_music: '🎵',
 };
 
-export default function ContextPanel({ open, toolCalls = [] }) {
+export default function ContextPanel({ open, messages = [] }) {
+  const bottomRef = useRef(null);
+
+  useEffect(() => {
+    if (open && bottomRef.current) {
+      bottomRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages.length, open]);
+
   return (
     <AnimatePresence>
       {open && (
@@ -100,65 +52,156 @@ export default function ContextPanel({ open, toolCalls = [] }) {
           animate={{ x: 0, opacity: 1 }}
           exit={{ x: -340, opacity: 0 }}
           transition={{ type: 'spring', damping: 25, stiffness: 250 }}
-          style={styles.overlay}
+          style={{
+            position: 'absolute', top: 0, left: 0,
+            width: 340, height: '100%',
+            background: 'rgba(7,9,16,0.98)',
+            borderRight: '1px solid rgba(255,255,255,0.06)',
+            backdropFilter: 'blur(20px)',
+            zIndex: 5,
+            display: 'flex', flexDirection: 'column',
+          }}
         >
-          <div style={styles.title}>History</div>
-
-          {toolCalls.length === 0 ? (
-            <div style={styles.emptyState}>
-              No activity yet.<br />
-              Ask JARVIS something that needs<br />
-              screen, files, or search access.
+          {/* Header */}
+          <div style={{
+            padding: '62px 16px 14px',
+            borderBottom: '1px solid rgba(255,255,255,0.05)',
+            flexShrink: 0,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+              <div style={{
+                fontFamily: 'monospace', fontSize: 15, fontWeight: 800,
+                letterSpacing: 3, color: '#0af',
+              }}>JARVIS</div>
+              <div style={{ flex: 1 }} />
+              <div style={{
+                fontFamily: 'monospace', fontSize: 9, letterSpacing: 0.8,
+                color: '#4488aa',
+                padding: '3px 9px', borderRadius: 12,
+                background: 'rgba(0,130,255,0.07)',
+                border: '1px solid rgba(0,130,255,0.15)',
+                display: 'flex', alignItems: 'center', gap: 5,
+              }}>
+                <span style={{
+                  width: 5, height: 5, borderRadius: '50%',
+                  background: '#00b4ff', display: 'inline-block',
+                  boxShadow: '0 0 5px #00b4ff88',
+                }} />
+                Claude AI
+              </div>
             </div>
-          ) : (
-            [...toolCalls].reverse().map((call, i) => (
-              <motion.div
-                key={`${call.tool}-${call.ts}-${i}`}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                style={styles.card}
-              >
-                <div style={styles.toolName}>
-                  <span>{TOOL_ICONS[call.tool] || '🔧'}</span>
-                  <span>{call.tool}</span>
-                  {!call.result && (
-                    <motion.span
-                      style={styles.spinner}
-                      animate={{ rotate: 360 }}
-                      transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
-                    />
-                  )}
+
+            {/* Skills chips — horizontal scroll */}
+            <div style={{
+              display: 'flex', gap: 4, overflowX: 'auto', paddingBottom: 2,
+              scrollbarWidth: 'none', msOverflowStyle: 'none',
+            }}>
+              {SKILLS.map(skill => (
+                <div key={skill.label} style={{
+                  fontFamily: 'monospace', fontSize: 9,
+                  padding: '3px 7px', borderRadius: 10,
+                  background: 'rgba(255,255,255,0.025)',
+                  border: '1px solid rgba(255,255,255,0.06)',
+                  color: '#445566',
+                  display: 'flex', alignItems: 'center', gap: 3,
+                  flexShrink: 0, userSelect: 'none',
+                }}>
+                  <span style={{ fontSize: 10 }}>{skill.icon}</span>
+                  <span>{skill.label}</span>
                 </div>
+              ))}
+            </div>
+          </div>
 
-                {call.input && Object.keys(call.input).length > 0 && (
-                  <div style={styles.input}>
-                    {Object.entries(call.input).map(([k, v]) => (
-                      <div key={k}>{k}: {typeof v === 'string' ? v : JSON.stringify(v)}</div>
-                    ))}
+          {/* Chat area */}
+          <div style={{ flex: 1, overflowY: 'auto', padding: '14px 12px 20px' }}>
+            {messages.length === 0 ? (
+              <div style={{
+                fontFamily: 'monospace', fontSize: 12, color: '#2a3d4d',
+                textAlign: 'center', marginTop: 60, lineHeight: 2,
+              }}>
+                No messages yet.<br />
+                <span style={{ fontSize: 10, color: '#1e2d38' }}>
+                  Tap the orb or type below.
+                </span>
+              </div>
+            ) : (
+              messages.map((msg, i) => (
+                <motion.div
+                  key={i}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  style={{
+                    marginBottom: 14,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  {/* Role label */}
+                  <div style={{
+                    fontFamily: 'monospace', fontSize: 9, letterSpacing: 1,
+                    color: msg.role === 'user' ? '#2a5580' : '#1e4455',
+                    marginBottom: 4, textTransform: 'uppercase',
+                  }}>
+                    {msg.role === 'user' ? 'You' : 'JARVIS'}
                   </div>
-                )}
 
-                {call.tool === 'browser_agent' && call.browserStep && !call.result && (
-                  <div style={{ ...styles.input, borderLeft: '2px solid #00d4ff', marginTop: 6 }}>
-                    <div style={{ color: '#00d4ff', fontSize: 11, fontWeight: 600 }}>
-                      🌐 {call.browserSummary || `Step ${call.browserStep}`}
+                  {/* Bubble */}
+                  <div style={{
+                    maxWidth: '90%',
+                    padding: '9px 13px',
+                    borderRadius: msg.role === 'user'
+                      ? '12px 12px 4px 12px'
+                      : '12px 12px 12px 4px',
+                    background: msg.role === 'user'
+                      ? 'rgba(0,140,255,0.09)'
+                      : 'rgba(255,255,255,0.03)',
+                    border: msg.role === 'user'
+                      ? '1px solid rgba(0,140,255,0.18)'
+                      : '1px solid rgba(255,255,255,0.06)',
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    color: msg.role === 'user' ? '#7ab8e8' : '#99aabb',
+                    lineHeight: 1.6,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                  }}>
+                    {msg.text}
+                  </div>
+
+                  {/* Tool tags (JARVIS turns only) */}
+                  {msg.role === 'jarvis' && msg.tools && msg.tools.length > 0 && (
+                    <div style={{
+                      display: 'flex', flexWrap: 'wrap', gap: 3,
+                      marginTop: 5, maxWidth: '90%',
+                    }}>
+                      {[...new Set(msg.tools.map(t => t.tool))].map(tool => (
+                        <span key={tool} style={{
+                          fontFamily: 'monospace', fontSize: 9,
+                          padding: '2px 6px', borderRadius: 8,
+                          background: 'rgba(0,170,255,0.05)',
+                          border: '1px solid rgba(0,170,255,0.1)',
+                          color: '#2d5566',
+                        }}>
+                          {TOOL_ICONS[tool] || '🔧'} {tool.replace(/_/g, ' ')}
+                        </span>
+                      ))}
                     </div>
-                    {call.browserUrl && (
-                      <div style={{ fontSize: 10, opacity: 0.6, marginTop: 2, wordBreak: 'break-all' }}>
-                        {call.browserUrl}
-                      </div>
-                    )}
-                  </div>
-                )}
+                  )}
 
-                {call.result && (
-                  <div style={styles.result}>
-                    {call.result}
+                  {/* Timestamp */}
+                  <div style={{
+                    fontFamily: 'monospace', fontSize: 9,
+                    color: '#1e2d38', marginTop: 4,
+                  }}>
+                    {new Date(msg.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </div>
-                )}
-              </motion.div>
-            ))
-          )}
+                </motion.div>
+              ))
+            )}
+            <div ref={bottomRef} />
+          </div>
         </motion.div>
       )}
     </AnimatePresence>

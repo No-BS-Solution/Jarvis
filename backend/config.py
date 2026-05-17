@@ -14,6 +14,7 @@ load_dotenv(_root / ".env")
 
 class Config:
     # ── API Keys ──────────────────────────────────────────────
+    ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
     FISH_AUDIO_API_KEY: str = os.getenv("FISH_AUDIO_API_KEY", "")
     FISH_AUDIO_VOICE_ID: str = os.getenv("FISH_AUDIO_VOICE_ID", "")
@@ -33,6 +34,10 @@ class Config:
 
     # ── Whisper ───────────────────────────────────────────────
     WHISPER_MODEL: str = os.getenv("WHISPER_MODEL", "small")
+
+    # ── Claude ────────────────────────────────────────────────
+    CLAUDE_MODEL: str = "claude-haiku-4-5-20251001"
+    CLAUDE_MAX_TOKENS: int = 4096
 
     # ── Gemini ────────────────────────────────────────────────
     GEMINI_MODEL: str = "gemini-2.0-flash"
@@ -85,8 +90,8 @@ class Config:
     def validate(cls) -> list[str]:
         """Return list of missing required keys."""
         missing = []
-        if not cls.GEMINI_API_KEY:
-            missing.append("GEMINI_API_KEY")
+        if not cls.ANTHROPIC_API_KEY:
+            missing.append("ANTHROPIC_API_KEY")
         return missing
 
     @property
