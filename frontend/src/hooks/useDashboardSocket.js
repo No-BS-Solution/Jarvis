@@ -34,16 +34,29 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
             break;
           case 'ambiguity':
             setPendingAmbiguity(data);
-            // The apprentice is stuck and needs the user — surface JARVIS so they
-            // see what happened and where help is needed, without hunting for it.
-            if (typeof window !== 'undefined' && window.jarvis?.focusWindow) {
-              try { window.jarvis.focusWindow(); } catch { /* noop */ }
+            // The apprentice is stuck and needs the user — surface JARVIS (toast +
+            // bring-to-front) so they see what happened and what's needed, even if
+            // they're working in another app/browser.
+            if (typeof window !== 'undefined' && window.jarvis) {
+              try { window.jarvis.focusWindow?.(); } catch { /* noop */ }
+              try {
+                window.jarvis.notify?.({
+                  title: `JARVIS needs you${data.worker_name ? ` · ${data.worker_name}` : ''}`,
+                  body: (data.question || 'JARVIS is stuck and needs your input.').slice(0, 200),
+                });
+              } catch { /* noop */ }
             }
             break;
           case 'approval_request':
             setPendingApproval(data);
-            if (typeof window !== 'undefined' && window.jarvis?.focusWindow) {
-              try { window.jarvis.focusWindow(); } catch { /* noop */ }
+            if (typeof window !== 'undefined' && window.jarvis) {
+              try { window.jarvis.focusWindow?.(); } catch { /* noop */ }
+              try {
+                window.jarvis.notify?.({
+                  title: 'JARVIS needs approval',
+                  body: (data.action ? `${data.action}: ` : '') + (data.detail || 'Approve to continue.').slice(0, 200),
+                });
+              } catch { /* noop */ }
             }
             break;
           case 'approval_resolved':

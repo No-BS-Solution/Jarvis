@@ -8,4 +8,7 @@ contextBridge.exposeInMainWorld('jarvis', {
   // Bring the JARVIS window back to the foreground (used after the agent
   // leaves JARVIS to work in the browser / another app and then finishes).
   focusWindow: () => ipcRenderer.send('jarvis:focus'),
+  // Native OS toast + bring-to-front — used when JARVIS needs the user (hit a
+  // wall / finished a background task) while they're in another app.
+  notify: (payload) => ipcRenderer.send('jarvis:notify', payload),
 });

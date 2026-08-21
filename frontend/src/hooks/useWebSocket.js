@@ -198,8 +198,14 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
             'hotkey', 'scroll', 'control_app', 'ui_click', 'ui_type',
           ]);
           const leftJarvis = pendingToolsRef.current.some(t => LEAVES_JARVIS.has(t.tool));
-          if (leftJarvis && typeof window !== 'undefined' && window.jarvis?.focusWindow) {
-            try { window.jarvis.focusWindow(); } catch { /* noop */ }
+          if (leftJarvis && typeof window !== 'undefined' && window.jarvis) {
+            // Bring JARVIS forward AND fire a native toast, so if you're in Brave/
+            // Chrome you still see that it finished or needs you — with the summary.
+            try { window.jarvis.focusWindow?.(); } catch { /* noop */ }
+            try {
+              const snippet = (data.text || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+              window.jarvis.notify?.({ title: 'JARVIS', body: snippet || 'Task finished — open JARVIS.' });
+            } catch { /* noop */ }
           }
           pendingToolsRef.current = [];
         }
