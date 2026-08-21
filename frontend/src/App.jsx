@@ -1,349 +1,107 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
-import { useWebSocket } from './hooks/useWebSocket';
-import VoiceOrb from './components/VoiceOrb';
-import Transcript from './components/Transcript';
-import StatusBar from './components/StatusBar';
-import ContextPanel from './components/ContextPanel';
-import SettingsPanel from './components/SettingsPanel';
-import HolographicSpace from './components/HolographicSpace';
-import HoloTaskDisplay from './components/HoloTaskDisplay';
-import PersistentHolograms from './components/PersistentHolograms';
-
-/* ── Styles ──────────────────────────────────────────────── */
-const styles = {
-  app: {
-    width: '100vw',
-    height: '100vh',
-    background: 'radial-gradient(ellipse at center, #0f1923 0%, #0a0a0f 70%)',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-    overflow: 'hidden',
-  },
-  main: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    width: '100%',
-    position: 'relative',
-    zIndex: 1,
-  },
-  panelToggle: {
-    position: 'absolute',
-    top: 16,
-    left: 16,
-    background: 'rgba(255,255,255,0.05)',
-    border: '1px solid rgba(255,255,255,0.1)',
-    borderRadius: 8,
-    color: '#8899aa',
-    padding: '8px 14px',
-    cursor: 'pointer',
-    fontSize: 13,
-    fontFamily: 'monospace',
-    transition: 'all 0.2s',
-    zIndex: 10,
-  },
-  settingsToggle: {
-    position: 'absolute',
-    top: 16,
-    right: 110,
-    background: 'rgba(255,255,255,0.05)',
-    border: '1px solid rgba(255,255,255,0.1)',
-    borderRadius: 8,
-    color: '#8899aa',
-    padding: '8px 14px',
-    cursor: 'pointer',
-    fontSize: 13,
-    fontFamily: 'monospace',
-    transition: 'all 0.2s',
-    zIndex: 10,
-  },
-};
+import React, { useEffect } from 'react';
+import { useAppStore } from './store/appStore';
+import { useWorkers } from './hooks/useWorkers';
+import { useApprentice } from './hooks/useApprentice';
+import { useDashboardSocket } from './hooks/useDashboardSocket';
+import IconRail from './components/os/IconRail';
+import SkillsRail from './components/os/SkillsRail';
+import SkillStage from './components/os/SkillStage';
+import ChatDock from './components/os/ChatDock';
+import TeachingOverlay from './components/workflows/TeachingOverlay';
+import AmbiguityModal from './components/monitoring/AmbiguityModal';
+import ApprovalModal from './components/monitoring/ApprovalModal';
+import NotesPanel from './components/notes/NotesPanel';
+import SettingsPanel from './components/settings/SettingsPanel';
+import Interview from './components/apprentice/Interview';
 
 export default function App() {
-  const {
-    status, state, transcript, response, toolCalls,
-    integrations, messages, error, send, onTtsAudioRef, onStopTtsRef,
-  } = useWebSocket('ws://localhost:8000/ws');
+  const { refresh } = useWorkers();
+  useDashboardSocket('ws://localhost:8000/ws', () => refresh());
+  const { loading, apprentice, interviewDone, questions, submitInterview } = useApprentice();
 
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [textInput, setTextInput] = useState('');
-  const [dismissedError, setDismissedError] = useState(null);
+  const teachingActive = useAppStore((s) => s.teachingActive);
+  const selectedWorkerId = useAppStore((s) => s.selectedWorkerId);
+  const selectedSkillId = useAppStore((s) => s.selectedSkillId);
+  const selectWorker = useAppStore((s) => s.selectWorker);
+  const worker = useAppStore((s) => s.workers.find((w) => w.id === s.selectedWorkerId) || s.workers[0] || null);
+  const toast = useAppStore((s) => s.toast);
+  const setToast = useAppStore((s) => s.setToast);
 
-  // Auto-dismiss error after 8 seconds
   useEffect(() => {
-    if (error && error !== dismissedError) {
-      const t = setTimeout(() => setDismissedError(error), 8000);
-      return () => clearTimeout(t);
-    }
-  }, [error, dismissedError]);
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast, setToast]);
 
-  /* ── Voice toggle ───────────────────────────────────── */
-  // Stop any playing TTS audio (barge-in helper)
-  const stopTtsPlayback = useCallback(() => {
-    // Stop currently playing audio
-    if (currentAudioRef.current) {
-      currentAudioRef.current.pause();
-      currentAudioRef.current.onended = null;
-      currentAudioRef.current.onerror = null;
-      currentAudioRef.current = null;
-    }
-    // Clear queue
-    audioQueueRef.current = [];
-    isPlayingRef.current = false;
-  }, []);
-
-  const handleOrbClick = useCallback(() => {
-    if (state === 'listening' || state === 'transcribing') {
-      send({ type: 'stop_listening' });
-    } else {
-      // Barge-in: allow starting voice from ANY state (idle, speaking, responding, thinking)
-      stopTtsPlayback();
-      send({ type: 'start_listening' });
-    }
-  }, [state, send, stopTtsPlayback]);
-
-  /* ── Double-tap Control shortcut for voice ─────────── */
-  const lastCtrlRef = useRef(0);
   useEffect(() => {
-    const onKeyDown = (e) => {
-      if (e.key !== 'Control') return;
+    if (apprentice && interviewDone && !selectedWorkerId) selectWorker(apprentice.id);
+  }, [apprentice, interviewDone, selectedWorkerId, selectWorker]);
 
-      const now = Date.now();
-      if (now - lastCtrlRef.current < 400) {
-        // Double-tap detected — blur input so it doesn't steal focus
-        lastCtrlRef.current = 0;
-        document.activeElement?.blur();
-        if (state === 'listening' || state === 'transcribing') {
-          send({ type: 'stop_listening' });
-        } else {
-          // Barge-in: allow voice from any state
-          stopTtsPlayback();
-          send({ type: 'start_listening' });
-        }
-      } else {
-        lastCtrlRef.current = now;
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [state, send]);
+  if (!loading && apprentice && !interviewDone) {
+    return (
+      <Interview
+        questions={questions}
+        onComplete={async (answers) => { await submitInterview(answers); selectWorker(apprentice.id); refresh(); }}
+      />
+    );
+  }
 
-  /* ── Text input (Enter to send) ─────────────────────── */
-  const handleKeyDown = useCallback((e) => {
-    if (e.key === 'Enter' && textInput.trim()) {
-      // Barge-in: stop TTS if playing, then send
-      stopTtsPlayback();
-      send({ type: 'text_input', data: { text: textInput.trim() } });
-      setTextInput('');
-    }
-  }, [textInput, send, stopTtsPlayback]);
-
-  /* ── Audio playback ─────────────────────────────────── */
-  const audioQueueRef = useRef([]);     // queue of complete MP3 blobs
-  const isPlayingRef = useRef(false);
-  const currentAudioRef = useRef(null); // the currently playing <audio>
-
-  // Play next complete MP3 from queue
-  const playNext = useCallback(() => {
-    if (isPlayingRef.current || audioQueueRef.current.length === 0) return;
-    isPlayingRef.current = true;
-
-    const blob = audioQueueRef.current.shift();
-    const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
-    currentAudioRef.current = audio;
-
-    audio.onended = () => {
-      URL.revokeObjectURL(url);
-      currentAudioRef.current = null;
-      isPlayingRef.current = false;
-      playNext();
-    };
-    audio.onerror = (e) => {
-      console.error('[JARVIS] Audio playback error:', e);
-      URL.revokeObjectURL(url);
-      currentAudioRef.current = null;
-      isPlayingRef.current = false;
-      playNext();
-    };
-
-    audio.play().catch((e) => {
-      console.error('[JARVIS] Audio play() failed:', e);
-      URL.revokeObjectURL(url);
-      currentAudioRef.current = null;
-      isPlayingRef.current = false;
-      playNext();
-    });
-  }, []);
-
-  // Wire up stop-TTS callback for barge-in
-  useEffect(() => {
-    onStopTtsRef.current = stopTtsPlayback;
-    return () => { onStopTtsRef.current = null; };
-  }, [stopTtsPlayback, onStopTtsRef]);
-
-  // Wire up TTS audio callback — each message is one complete MP3
-  useEffect(() => {
-    onTtsAudioRef.current = (b64Audio) => {
-      try {
-        const binary = atob(b64Audio);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        const blob = new Blob([bytes], { type: 'audio/mpeg' });
-        audioQueueRef.current.push(blob);
-        playNext();
-      } catch (e) {
-        console.error('[JARVIS] Audio decode error:', e);
-      }
-    };
-    return () => { onTtsAudioRef.current = null; };
-  }, [playNext, onTtsAudioRef]);
+  const runningSkillId = worker?.status === 'running' ? selectedSkillId : null;
 
   return (
-    <div style={styles.app}>
-      {/* 3D Holographic background */}
-      <HolographicSpace
-        integrations={integrations}
-        toolCalls={toolCalls}
-        state={state}
-      />
+    <div style={{
+      position: 'relative', height: '100vh', width: '100vw', overflow: 'hidden',
+      background: 'var(--wallpaper)', backgroundSize: 'cover',
+    }}>
+      {/* gooey filter for the icon rail */}
+      <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden>
+        <defs>
+          <filter id="goo">
+            <feGaussianBlur in="SourceGraphic" stdDeviation="6" result="blur" />
+            <feColorMatrix in="blur" mode="matrix"
+              values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -8" result="goo" />
+            <feComposite in="SourceGraphic" in2="goo" operator="atop" />
+          </filter>
+        </defs>
+      </svg>
 
-      {/* Holographic task panels — Iron Man style */}
-      <HoloTaskDisplay toolCalls={toolCalls} state={state} />
-
-      {/* Persistent Holograms (Reminders, Notes, Previous Tasks) */}
-      <PersistentHolograms toolCalls={toolCalls} />
-
-      {/* Status bar (top right — connection + service health dots) */}
-      <StatusBar connectionStatus={status} integrations={integrations} />
-
-      {/* Panel toggle */}
-      <button
-        style={styles.panelToggle}
-        onClick={() => setPanelOpen(p => !p)}
-        onMouseEnter={e => e.target.style.borderColor = 'rgba(0,150,255,0.4)'}
-        onMouseLeave={e => e.target.style.borderColor = 'rgba(255,255,255,0.1)'}
-      >
-        {panelOpen ? '✕ Close' : '☰ Chat'}
-      </button>
-
-      {/* Settings toggle */}
-      <button
-        style={styles.settingsToggle}
-        onClick={() => setSettingsOpen(p => !p)}
-        onMouseEnter={e => e.target.style.borderColor = 'rgba(0,150,255,0.4)'}
-        onMouseLeave={e => e.target.style.borderColor = 'rgba(255,255,255,0.1)'}
-      >
-        {settingsOpen ? '✕ Close' : '⚙ Settings'}
-      </button>
-
-      {/* Context panel (side left) */}
-      <ContextPanel open={panelOpen} messages={messages} />
-
-      {/* Settings panel (side right) */}
-      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-
-      {/* Main content — orb sits behind transcript */}
-      <div style={styles.main}>
-        <VoiceOrb
-          state={state}
-          onClick={handleOrbClick}
-        />
-        <div style={{
-          position: 'absolute',
-          inset: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 3,
-          pointerEvents: 'none',
-        }}>
-          <div style={{ pointerEvents: 'auto' }}>
-            <Transcript
-              state={state}
-              transcript={transcript}
-              response={response}
-            />
-          </div>
-        </div>
+      <div style={{
+        display: 'flex', gap: 14, padding: '14px 16px 0', height: 'calc(100vh - 90px)',
+        opacity: teachingActive ? 0.6 : 1, transition: 'opacity var(--duration-ui) var(--ease-ui)',
+      }}>
+        <IconRail />
+        <SkillsRail runningSkillId={runningSkillId} />
+        <SkillStage />
       </div>
 
-      {/* Error banner */}
-      {error && error !== dismissedError && (
+      <ChatDock />
+
+      {/* help */}
+      <button title="Help" style={{
+        position: 'absolute', right: 18, bottom: 18, width: 30, height: 30, borderRadius: '50%',
+        border: '1px solid var(--glass-border)', background: 'var(--glass-strong)',
+        color: 'var(--ink-2)', cursor: 'pointer', fontSize: 14, boxShadow: 'var(--glass-shadow)',
+      }}>?</button>
+
+      {toast && (
         <div style={{
-          position: 'absolute',
-          bottom: 80,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          width: '90%',
-          maxWidth: 600,
-          zIndex: 10,
-          background: 'rgba(255,50,50,0.1)',
-          border: '1px solid rgba(255,80,80,0.3)',
-          borderRadius: 10,
-          padding: '12px 16px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
+          position: 'fixed', left: '50%', top: 18, transform: 'translateX(-50%)', zIndex: 2000,
+          display: 'flex', alignItems: 'center', gap: 8, padding: '10px 18px',
+          background: 'var(--glass-strong)', border: '1px solid var(--glass-border)',
+          borderRadius: 999, boxShadow: 'var(--glass-shadow)', backdropFilter: 'blur(24px)',
+          fontSize: 13, fontWeight: 600, color: 'var(--ink)', animation: 'toastIn 260ms var(--ease-ui)',
         }}>
-          <span style={{ fontSize: 16 }}>⚠️</span>
-          <span style={{
-            flex: 1,
-            fontFamily: 'monospace',
-            fontSize: 12,
-            color: '#ff8888',
-            lineHeight: 1.4,
-          }}>{error}</span>
-          <button
-            onClick={() => setDismissedError(error)}
-            style={{
-              background: 'none', border: 'none', color: '#ff6666',
-              cursor: 'pointer', fontSize: 16, padding: '0 4px',
-            }}
-          >✕</button>
+          <span style={{ width: 8, height: 8, borderRadius: '50%',
+            background: toast.tone === 'error' ? '#e5484d' : 'var(--ok)' }} />
+          {toast.text}
         </div>
       )}
 
-      {/* Text input bar (bottom) */}
-      <div style={{
-        position: 'absolute',
-        bottom: 24,
-        left: '50%',
-        transform: 'translateX(-50%)',
-        width: '90%',
-        maxWidth: 600,
-        zIndex: 5,
-      }}>
-        <input
-          type="text"
-          placeholder={state === 'idle' ? 'Type a message… (double-tap ⌃ Control for voice)' : 'Type to interrupt…'}
-          value={textInput}
-          onChange={e => setTextInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          disabled={false}
-          style={{
-            width: '100%',
-            padding: '14px 20px',
-            background: 'rgba(255,255,255,0.04)',
-            border: '1px solid rgba(255,255,255,0.08)',
-            borderRadius: 12,
-            color: '#c8d0d8',
-            fontSize: 14,
-            fontFamily: 'monospace',
-            outline: 'none',
-            transition: 'border-color 0.2s',
-          }}
-          onFocus={e => e.target.style.borderColor = 'rgba(0,150,255,0.3)'}
-          onBlur={e => e.target.style.borderColor = 'rgba(255,255,255,0.08)'}
-        />
-      </div>
+      <TeachingOverlay onSaved={() => refresh()} />
+      <AmbiguityModal />
+      <ApprovalModal />
+      <NotesPanel />
+      <SettingsPanel />
     </div>
   );
 }

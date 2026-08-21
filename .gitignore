@@ -4,7 +4,16 @@ __pycache__/
 node_modules/
 dist/
 build/
+release/
 .vite/
 *.egg-info/
 credentials.json
 token.json
+token_*.json
+*token*.json
+
+# Worker OS runtime
+*.db
+*.sqlite
+*.sqlite3
+jarvis.db

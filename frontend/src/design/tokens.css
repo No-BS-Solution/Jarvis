@@ -1,0 +1,81 @@
+:root {
+  /* Base surfaces */
+  --bg-base:        #0C0C0E;   /* body, outermost */
+  --bg-surface:     #131316;   /* cards, panels */
+  --bg-elevated:    #1A1A1F;   /* modals, dropdowns */
+  --bg-hover:       #1F1F26;   /* hover states */
+
+  /* Borders */
+  --border-subtle:  #1E1E26;
+  --border-default: #2A2A35;
+  --border-strong:  #3A3A48;
+
+  /* Brand / accent — warm amber */
+  --accent:         #F5A623;
+  --accent-dim:     rgba(245, 166, 35, 0.12);
+  --accent-hover:   #F7B84B;
+  --accent-muted:   #7A5418;
+
+  /* Text */
+  --text-primary:   #F0F0F5;
+  --text-secondary: #8A8A98;
+  --text-dim:       #4A4A58;
+  --text-inverse:   #0C0C0E;
+
+  /* Semantic status */
+  --status-running: #F5A623;   /* amber — same as accent */
+  --status-idle:    #4A4A58;   /* dim gray */
+  --status-success: #22C55E;
+  --status-error:   #EF4444;
+  --status-paused:  #818CF8;   /* indigo — waiting for human */
+  --status-teaching:#EF4444;   /* recording red */
+
+  /* Glow variants (for animated dots) */
+  --glow-running:   rgba(245, 166, 35, 0.35);
+  --glow-success:   rgba(34, 197, 94, 0.25);
+  --glow-error:     rgba(239, 68, 68, 0.25);
+  --glow-paused:    rgba(129, 140, 248, 0.25);
+
+  /* Avatar hues */
+  --hue-amber:   #F5A623;
+  --hue-violet:  #A78BFA;
+  --hue-cyan:    #22D3EE;
+  --hue-rose:    #FB7185;
+  --hue-emerald: #34D399;
+  --hue-sky:     #38BDF8;
+
+  /* Typography */
+  --font-ui:        'Inter', 'Geist', system-ui, sans-serif;
+  --font-mono:      'JetBrains Mono', 'Fira Code', monospace;
+
+  /* Sizing */
+  --sidebar-w:      240px;
+  --hud-w:          320px;
+  --radius-sm:      6px;
+  --radius-md:      10px;
+  --radius-lg:      16px;
+
+  /* Motion */
+  --ease-ui:        cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast:  120ms;
+  --duration-ui:    180ms;
+
+  /* ── Glass OS theme (Chief's Apprentice look) ─────────────── */
+  --wallpaper: linear-gradient(180deg, #aeb9c4 0%, #c3bfb0 20%, #d7c6a4 42%, #cdb389 66%, #b9976c 100%);
+  --glass:          rgba(255, 255, 255, 0.55);
+  --glass-strong:   rgba(255, 255, 255, 0.72);
+  --glass-panel:    rgba(255, 255, 255, 0.60);
+  --glass-border:   rgba(255, 255, 255, 0.65);
+  --glass-hover:    rgba(255, 255, 255, 0.85);
+  --glass-shadow:   0 10px 40px rgba(30, 30, 50, 0.18);
+  --ink:            #1d1d24;
+  --ink-2:          #5c5c68;
+  --ink-3:          #8a8a96;
+  --os-accent:      #2f6bff;
+  --os-accent-soft: rgba(47, 107, 255, 0.12);
+  --ok:             #1fa95b;
+  --ok-soft:        rgba(31, 169, 91, 0.14);
+  --run:            #2f6bff;
+  --run-soft:       rgba(47, 107, 255, 0.12);
+  --radius-glass:   20px;
+}

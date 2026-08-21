@@ -1,0 +1,96 @@
+/**
+ * JARVIS — Electron Desktop Wrapper (CommonJS)
+ *
+ * Wraps the Vite React app in a native desktop window and launches the Python
+ * backend when packaged. CommonJS (.cjs) so `require` works under "type":"module".
+ */
+
+const { app, BrowserWindow, globalShortcut, ipcMain } = require('electron');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production';
+const VITE_URL = 'http://localhost:5173';
+
+let mainWindow;
+let backendProc = null;
+
+function startBackend() {
+  if (isDev) return; // in dev the user runs the backend separately
+  const backendDir = app.isPackaged
+    ? path.join(process.resourcesPath, 'backend')
+    : path.join(__dirname, '..', '..', 'backend');
+  const py = process.platform === 'win32' ? 'python' : 'python3';
+  try {
+    const dbPath = path.join(app.getPath('userData'), 'jarvis.db');
+    const env = { ...process.env, JARVIS_DB_PATH: dbPath };
+    backendProc = spawn(py, ['main.py'], { cwd: backendDir, stdio: 'ignore', windowsHide: true, env });
+    backendProc.on('error', (e) => console.error('backend spawn error', e));
+  } catch (e) {
+    console.error('could not start backend', e);
+  }
+}
+
+function stopBackend() {
+  if (backendProc) {
+    try { backendProc.kill(); } catch (e) { /* noop */ }
+    backendProc = null;
+  }
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    minWidth: 700,
+    minHeight: 520,
+    frame: false,
+    backgroundColor: '#b9976c',
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: path.join(__dirname, 'preload.cjs'),
+    },
+  });
+
+  if (isDev) {
+    mainWindow.loadURL(VITE_URL);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  }
+
+  mainWindow.on('closed', () => { mainWindow = null; });
+}
+
+// Renderer asks to be brought back to the front (e.g. after the agent finished
+// a task in the browser / another app). Reliably show + focus the window.
+ipcMain.on('jarvis:focus', () => {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  // setAlwaysOnTop briefly forces it above the previously-focused app window.
+  mainWindow.setAlwaysOnTop(true);
+  mainWindow.focus();
+  mainWindow.setAlwaysOnTop(false);
+});
+
+app.whenReady().then(() => {
+  startBackend();
+  setTimeout(createWindow, isDev ? 0 : 2500);
+
+  globalShortcut.register('CommandOrControl+Shift+J', () => {
+    if (mainWindow) {
+      if (mainWindow.isVisible()) mainWindow.hide();
+      else { mainWindow.show(); mainWindow.focus(); }
+    }
+  });
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('will-quit', stopBackend);
+app.on('before-quit', stopBackend);
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); });

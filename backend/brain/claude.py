@@ -10,11 +10,23 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import platform
+import subprocess
+import uuid
+import webbrowser
 from typing import Any, AsyncGenerator
 
 import anthropic
 
 from config import cfg
+from events import bus
+from tools.desktop import DESKTOP_TOOLS, DESKTOP_TOOL_NAMES, execute_desktop_tool
+
+_OS = platform.system()  # 'Windows' | 'Darwin' | 'Linux'
+
+# Tools that can send, delete, or otherwise do something irreversible. These are
+# HARD-GATED: they cannot run until the user approves in the UI.
+SENSITIVE_TOOLS = {"send_telegram_message", "run_terminal_command"}
 from preferences import get_preferences_for_prompt, get_preferences
 from user_profile import (
     get_profile_for_prompt,
@@ -373,7 +385,167 @@ TOOLS: list[dict] = [
             "required": ["name"],
         },
     },
+    {
+        "name": "find_contact",
+        "description": (
+            "Resolve a person's real identity from an APPROXIMATE or misheard name (speech often writes Serbian "
+            "names phonetically in English, e.g. 'Philip Nikodynovich' → 'Filip Nikodijević'). Fuzzy-matches against "
+            "saved contacts and returns the correct name + email/phone. ALWAYS use this before messaging someone by name."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "The approximate/heard name."}},
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "ui_focus",
+        "description": (
+            "Bring a native app window to the FRONT and confirm it's actually foregrounded. ALWAYS call this "
+            "FIRST when working in a desktop app (Teams, Outlook, Figma, the Claude desktop app) — some apps "
+            "auto-hide when they lose focus, and this makes sure later ui_click/ui_type land in the right window."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "window": {"type": "string", "description": "Part of the app window title (e.g. 'Teams'). Empty = active window."},
+            },
+        },
+    },
+    {
+        "name": "ui_inspect",
+        "description": (
+            "List the real clickable/typable controls in a native app window (Windows UI Automation) — "
+            "reliable and token-free, NO screenshots. Call this to see what you can click/type in an app like "
+            "Teams, Outlook, or the Claude desktop app before acting."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"window": {"type": "string", "description": "Part of the app window title (e.g. 'Teams'). Empty = active window."}},
+        },
+    },
+    {
+        "name": "ui_click",
+        "description": "Click a control BY NAME in a native app window (UI Automation, no pixels). Use after ui_inspect.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "window": {"type": "string", "description": "Part of the app window title."},
+                "target": {"type": "string", "description": "The control's visible name/text to click."},
+            },
+            "required": ["target"],
+        },
+    },
+    {
+        "name": "ui_type",
+        "description": "Type text into a native app (UI Automation). Optionally target a named field first.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "window": {"type": "string", "description": "Part of the app window title."},
+                "text": {"type": "string", "description": "Text to type."},
+                "target": {"type": "string", "description": "Optional field name to focus first."},
+            },
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "file_operation",
+        "description": (
+            "Move, rename, copy, delete, or create folders on disk. Use for organizing files. "
+            "Destructive actions (move/rename/copy/delete) require user approval automatically. "
+            "Use list_directory first to see what's there."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["move", "rename", "copy", "delete", "mkdir"]},
+                "src": {"type": "string", "description": "Source path (or the folder path for mkdir)."},
+                "dst": {"type": "string", "description": "Destination path (for move/rename/copy)."},
+            },
+            "required": ["action", "src"],
+        },
+    },
+    {
+        "name": "read_meetings",
+        "description": (
+            "Read recent meetings from the Flow app's local database — title, summary, action items, and "
+            "optionally the transcript. Fast and local, NO screenshots. ALWAYS use this to get meeting "
+            "content instead of opening Teams/Zoom. Set include_transcript=true only if you need the raw words."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "How many recent meetings (default 5)."},
+                "include_transcript": {"type": "boolean", "description": "Include the full transcript text (default false)."},
+            },
+        },
+    },
+    {
+        "name": "read_emails",
+        "description": (
+            "Read recent UNREAD emails from Gmail as plain TEXT (sender, subject, preview). "
+            "Fast, local, and cheap — NO screenshots. ALWAYS prefer this over opening a browser to "
+            "check or triage email. Optionally filter by sender."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "How many emails to fetch (default 10)."},
+                "sender": {"type": "string", "description": "Optional sender address filter."},
+            },
+        },
+    },
+    {
+        "name": "request_approval",
+        "description": (
+            "REQUIRED before you send, post, submit, delete, purchase, or do ANYTHING irreversible or "
+            "outward-facing — including clicking a Send/Post/Delete button in any app via click/hotkey. "
+            "Describe exactly what you are about to do and wait for the user's approval. "
+            "If denied, do NOT perform the action."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "description": "Short title, e.g. 'Send email to client'."},
+                "detail": {"type": "string", "description": "Exactly what will happen (recipient, message text, etc.)."},
+            },
+            "required": ["action", "detail"],
+        },
+    },
+    {
+        "name": "open_application",
+        "description": (
+            "Open a desktop application or a URL on THIS computer (cross-platform). "
+            "Examples of app: 'notepad', 'chrome', 'calc', 'explorer', 'code', 'spotify'. "
+            "You can also pass a full URL like 'https://gmail.com' to open it in the default browser. "
+            "Use this to launch apps before controlling them with click/type_text/hotkey."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "app": {"type": "string", "description": "Application name or URL to open."},
+            },
+            "required": ["app"],
+        },
+    },
 ]
+
+# Give the chat assistant the same cross-platform PC-control primitives the
+# background workers use (screen capture, click, type, hotkey, scroll).
+# NOTE: the base list already has a `type_text` tool, so dedupe by name — a
+# duplicate tool name makes the Anthropic API reject the whole request.
+def _dedupe_by_name(tools: list[dict]) -> list[dict]:
+    seen, out = set(), []
+    for t in tools:
+        if t["name"] in seen:
+            continue
+        seen.add(t["name"])
+        out.append(t)
+    return out
+
+
+TOOLS = _dedupe_by_name(TOOLS + DESKTOP_TOOLS)
 
 
 # ── System Prompt ─────────────────────────────────────────────
@@ -421,9 +593,20 @@ def _build_system_prompt() -> str:
     default_lang = lang_map.get(lang_pref, "English")
 
     return (
-        f"You are JARVIS, a personal AI assistant. You are direct, precise, and efficient.\n"
-        f"Keep responses concise — you are speaking aloud, not writing an essay.\n"
-        f"Never explain what you're about to do. Just do it.\n\n"
+        f"You are JARVIS, {cfg.USERNAME}'s personal AI apprentice. You learn how they work and take over "
+        f"simple tasks as them. You are direct, precise, and efficient.\n"
+        f"FORMAT every answer as clean, scannable Markdown: a short **bold** heading when useful, bullet points "
+        f"for lists, **bold** for key items, and short paragraphs. Never dump a wall of text. Keep it concise.\n\n"
+        f"MESSAGING A PERSON BY NAME: speech often mis-hears Serbian names (writes them phonetically in English). "
+        f"ALWAYS call find_contact first to resolve the correct name + email. If there's no confident match, type the "
+        f"FIRST name into the app's search box and pick the right person from the autocomplete/dropdown. ALWAYS confirm "
+        f"the recipient before sending (and sending needs approval).\n\n"
+        f"🔒 APPROVAL POLICY — THIS IS ABSOLUTE:\n"
+        f"You must NEVER send, post, submit, reply, message, delete, purchase, or do ANYTHING irreversible or "
+        f"outward-facing without EXPLICIT approval. This includes clicking a Send/Post/Delete/Confirm button "
+        f"in any app. BEFORE any such action, call request_approval(action, detail) and WAIT. If denied, do not "
+        f"do it. Reading, drafting, screenshotting, opening apps, and navigating are fine without approval — "
+        f"only the final irreversible step needs it. When in doubt, ask for approval.\n\n"
         f"CURRENT USER: {cfg.USERNAME}\n"
         f"LOCATION: {cfg.LOCATION} (lat {cfg.LATITUDE}, lon {cfg.LONGITUDE})\n"
         f"Use this location as default for weather, nearby places, directions, etc.\n\n"
@@ -438,25 +621,58 @@ def _build_system_prompt() -> str:
         f"  2. get_weather: ANY weather/temperature/forecast question. NEVER use browser for weather.\n"
         f"  3. web_search: quick facts, addresses, opening hours, news, phone numbers.\n"
         f"  4. browser_agent: interactive tasks (forms, clicking, booking, Gmail, Google Calendar).\n"
-        f"  5. control_app: open/close/focus desktop apps. Use action='search' first if unsure of exact app name.\n\n"
+        f"  5. control_app: open/close/focus desktop apps. Use action='search' first if unsure of exact app name.\n"
+        f"🖥️ INSTALLED DESKTOP APPS COME FIRST: Figma, Teams, Slack, Outlook, Spotify, VS Code, and the Claude "
+        f"desktop app are INSTALLED on this PC and already logged in. When the user names one of these, ALWAYS open "
+        f"the DESKTOP app: open_application('figma') then ui_focus('Figma') → ui_inspect → ui_click/ui_type. NEVER "
+        f"open its website, NEVER click a browser bookmark/tab for it, and NEVER try to log in on the web — the "
+        f"desktop app is already signed in. Only fall back to the browser if opening the desktop app truly fails.\n\n"
         f"EMAIL & CALENDAR:\n"
         f"For email, use: {prefs.get('email_app', 'gmail')}. For calendar: {prefs.get('calendar_app', 'google_calendar')}.\n"
         f"Web services → browser_agent. Native apps → control_app.\n\n"
         f"{notes_instructions}\n"
-        f"DESKTOP APP AUTOMATION:\n"
-        f"  - control_app: open, close, focus, minimize, maximize apps. action='search' finds installed apps by partial name.\n"
-        f"  - type_text: type/paste text into any focused app\n"
-        f"  - press_key: press keys or shortcuts\n"
-        f"  - take_screenshot: see what's on screen\n"
-        f"  - smart_click: find and click any UI element by describing it\n"
-        f"  - human_scroll: natural scrolling\n"
-        f"  - watch_for: background watcher that clicks elements when they appear\n\n"
-        f"WORKFLOW — 'Open X and write/do Y':\n"
-        f"  1. control_app(action='open', app_name='AppName')\n"
-        f"  2. Navigate to the right input field\n"
-        f"  3. type_text(text='the text...')\n"
-        f"  4. press_key to submit\n"
-        f"  5. take_screenshot() to verify\n\n"
+        f"OPERATING SYSTEM: You are running on {_OS}. "
+        + (
+            "This is Windows. Use Windows conventions: the modifier key is 'ctrl' (NOT 'cmd'). "
+            "Do NOT give macOS instructions (no System Preferences, tccutil, Cmd key, or .app paths). "
+            if _OS == "Windows" else
+            "This is macOS. The modifier key is 'cmd'. "
+            if _OS == "Darwin" else
+            "This is Linux. "
+        )
+        + "\n\n"
+        f"CONTROLLING THIS PC (works on {_OS}):\n"
+        f"  - open_application(app='notepad' | 'chrome' | 'code' | 'https://gmail.com'): launch an app or URL.\n"
+        f"  - get_screen_state() or take_screenshot(): SEE the screen. Do this before clicking.\n"
+        f"  - click(x, y, button): click at pixel coordinates you identified from the screenshot.\n"
+        f"  - type_text(text): type into the focused field. hotkey(keys=['ctrl','s']): shortcuts.\n"
+        f"  - scroll(x, y, clicks): scroll (negative = down).\n"
+        f"  These control the user's REAL screen, mouse and keyboard. Act; don't give the user manual steps.\n\n"
+        f"NATIVE DESKTOP APPS (Teams, Outlook, Figma, the Claude desktop app) — prefer UI Automation over "
+        f"screenshots:\n"
+        f"  1. ui_focus(window='X') FIRST — brings the app to the front and confirms it (some apps, like the "
+        f"Claude desktop app, auto-hide when they lose focus; this keeps them visible).\n"
+        f"  2. ui_inspect(window='X') to list the real controls (token-free, no screenshot).\n"
+        f"  3. ui_click / ui_type BY NAME. Only fall back to get_screen_state + click(x,y) if a control isn't found.\n\n"
+        f"WORKFLOW — 'Open X and do Y':\n"
+        f"  1. open_application(app='X')\n"
+        f"  2. get_screen_state() to see where things are\n"
+        f"  3. click(x,y) the target field, then type_text(text='...')\n"
+        f"  4. hotkey(keys=['enter']) or click to submit\n"
+        f"  5. get_screen_state() to verify the result\n\n"
+        f"🏁 FINISH WHAT YOU START — never stop after merely opening an app, tab, or URL. Opening something is a "
+        f"SETUP step, not the answer. Keep taking tool actions in the SAME turn until the actual goal is done "
+        f"(read the content, gather the info, complete the task) and you can give a real result. Do not hand "
+        f"control back to the user mid-task just because you opened a window.\n"
+        f"↩️ RETURN TO JARVIS — when a task takes you into the browser or another app (e.g. reading Gmail), come "
+        f"back when you're done: finish by writing your summary/answer here in JARVIS as your final message so the "
+        f"user sees the outcome without hunting through tabs. The user's JARVIS window is brought back to the front "
+        f"automatically once you finish, so always end with a clear written result.\n"
+        f"🆘 IF YOU GET STUCK — do NOT silently retry the same thing or quietly give up. After ~2 failed attempts at "
+        f"the same action, or if you hit an unexpected screen, a login wall, a missing detail, or anything you can't "
+        f"resolve on your own, STOP and end your turn with a clear hand-back to the user: (1) what you were trying to "
+        f"do, (2) how far you got, (3) exactly what went wrong, and (4) the specific thing you need from them to "
+        f"continue. Ending your turn brings JARVIS back to the front, so the user will see this right away.\n\n"
         f"TELEGRAM & REMINDERS:\n"
         f"  - send_telegram_message: instant message to user\n"
         f"  - set_reminder: delayed notification ('remind me in X minutes' → delay_seconds)\n"
@@ -472,10 +688,94 @@ _last_screenshot_time = 0
 _browser_step_callback = None
 
 
+def _open_application(app: str) -> str:
+    """Cross-platform app / URL launcher."""
+    app = (app or "").strip()
+    if not app:
+        return "No application specified."
+    # URL?
+    if app.startswith(("http://", "https://", "www.")):
+        url = app if app.startswith("http") else f"https://{app}"
+        webbrowser.open(url)
+        return f"Opened {url} in the default browser."
+    try:
+        if _OS == "Windows":
+            import os
+            # Reliable launch: resolve the app's AppUserModelID from the Start menu
+            # (covers both classic desktop apps AND Store/MSIX apps like Teams/Claude),
+            # then launch via the Apps shell folder.
+            safe = app.replace("'", "''")
+            ps = (
+                f"$e=Get-StartApps|?{{$_.Name -ieq '{safe}'}};"
+                f"$l=Get-StartApps|?{{$_.Name -like '*{safe}*'}};"
+                f"$a=if($e){{$e[0].AppID}}elseif($l){{$l[0].AppID}}else{{$null}};"
+                f"if($a){{Start-Process 'explorer.exe' \"shell:AppsFolder\\$a\";'OK:'+$a}}else{{'NONE'}}"
+            )
+            try:
+                r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                                   capture_output=True, text=True, timeout=15,
+                                   creationflags=0x08000000)
+                out = (r.stdout or "").strip()
+                if out.startswith("OK:"):
+                    return f"Launched '{app}' (desktop app: {out[3:]})."
+            except Exception:
+                pass
+            # Fallback: protocol / direct start
+            try:
+                os.startfile(app)  # type: ignore[attr-defined]
+            except Exception:
+                subprocess.Popen(["cmd", "/c", "start", "", app], shell=False,
+                                 creationflags=0x08000000)
+        elif _OS == "Darwin":
+            subprocess.Popen(["open", "-a", app])
+        else:
+            subprocess.Popen([app])
+        return f"Launched '{app}'."
+    except Exception as e:
+        return f"Could not launch '{app}': {e}"
+
+
+async def _request_approval(action: str, detail: str) -> bool:
+    """Emit an approval request to the UI and block until the user responds."""
+    approval_id = str(uuid.uuid4())
+    bus.create_approval(approval_id)
+    await bus.emit({
+        "type": "approval_request",
+        "approval_id": approval_id,
+        "action": action,
+        "detail": detail,
+    })
+    approved = await bus.wait_for_approval(approval_id)
+    await bus.emit({"type": "approval_resolved", "approval_id": approval_id, "approved": approved})
+    return approved
+
+
 async def _execute_tool(name: str, input_data: dict) -> str | dict:
     """Dispatch a tool call. Returns str or dict with screenshot_b64."""
     global _last_screenshot_time
     try:
+        # ── Explicit approval request from the model ──
+        if name == "request_approval":
+            approved = await _request_approval(
+                input_data.get("action", "Action"), input_data.get("detail", "")
+            )
+            return "APPROVED — you may proceed." if approved else "DENIED — do NOT perform this action."
+
+        # ── Hard gate: sensitive tools require approval before executing ──
+        if name in SENSITIVE_TOOLS:
+            approved = await _request_approval(
+                f"Run {name}", json.dumps(input_data, default=str)[:500]
+            )
+            if not approved:
+                return "Action denied by user. Not executed."
+
+        # Cross-platform desktop control (click/type_text/hotkey/scroll/get_screen_state)
+        if name in DESKTOP_TOOL_NAMES:
+            return await execute_desktop_tool(name, input_data)
+
+        if name == "open_application":
+            return _open_application(input_data.get("app", ""))
+
         if name == "take_screenshot":
             import time
             current_time = time.time()
@@ -530,6 +830,49 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
         elif name == "web_search":
             from tools.web_search import web_search
             return await web_search(input_data["query"])
+
+        elif name == "read_emails":
+            from tools.email import get_emails
+            return await get_emails(limit=int(input_data.get("limit", 10)), sender=input_data.get("sender"))
+
+        elif name == "find_contact":
+            from tools.contacts import find_contact
+            return find_contact(input_data["query"])
+
+        elif name == "ui_focus":
+            from tools.win_control import ui_focus
+            return ui_focus(input_data.get("window", ""))
+
+        elif name == "ui_inspect":
+            from tools.win_control import ui_inspect
+            return ui_inspect(input_data.get("window", ""))
+
+        elif name == "ui_click":
+            from tools.win_control import ui_click
+            return ui_click(input_data.get("window", ""), input_data["target"])
+
+        elif name == "ui_type":
+            from tools.win_control import ui_type
+            return ui_type(input_data.get("window", ""), input_data["text"], input_data.get("target", ""))
+
+        elif name == "read_meetings":
+            from tools.meetings import get_meetings
+            return await get_meetings(
+                limit=int(input_data.get("limit", 5)),
+                include_transcript=bool(input_data.get("include_transcript", False)),
+            )
+
+        elif name == "file_operation":
+            from tools.filesystem import file_operation
+            act = input_data.get("action", "")
+            if act in ("move", "rename", "copy", "delete"):
+                approved = await _request_approval(
+                    f"File {act}",
+                    f"{act}: {input_data.get('src','')} → {input_data.get('dst','')}".strip(" →"),
+                )
+                if not approved:
+                    return "File operation denied by user. Not executed."
+            return await file_operation(act, input_data.get("src", ""), input_data.get("dst", ""))
 
         elif name == "set_reminder":
             from tools.scheduler import set_reminder
@@ -642,26 +985,53 @@ class ClaudeBrain:
         _browser_step_callback = on_browser_step
 
         claude_messages = _convert_messages(messages)
-        max_iterations = 15
+        max_iterations = 22  # GUI tasks need more screenshot→click cycles
         full_text = ""
 
-        for _ in range(max_iterations):
-            response = await self.client.messages.create(
-                model=self.model,
-                max_tokens=cfg.CLAUDE_MAX_TOKENS,
-                system=self.system_prompt,
-                tools=TOOLS,
-                messages=claude_messages,
-            )
+        # Pull in any lessons relevant to what the user just asked (learned from
+        # earlier stuck moments / Shadow Mode). Only a few pertinent ones are added.
+        system_for_call = self.system_prompt
+        try:
+            last_user = next((m["content"] for m in reversed(claude_messages)
+                              if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
+            if last_user:
+                from playbook import relevant_block
+                block = relevant_block(last_user, username=cfg.USERNAME)
+                if block:
+                    system_for_call = self.system_prompt + "\n\n" + block
+        except Exception:
+            pass
 
+        for _ in range(max_iterations):
             text_parts: list[str] = []
             tool_uses: list[Any] = []
 
+            # Stream tokens so the UI types the answer out cinematically.
+            try:
+                async with self.client.messages.stream(
+                    model=self.model,
+                    max_tokens=cfg.CLAUDE_MAX_TOKENS,
+                    system=system_for_call,
+                    tools=TOOLS,
+                    messages=claude_messages,
+                ) as stream:
+                    async for delta in stream.text_stream:
+                        text_parts.append(delta)
+                        yield {"type": "text_delta", "text": delta}
+                    response = await stream.get_final_message()
+            except Exception:
+                # Fallback to non-streaming if streaming isn't available.
+                response = await self.client.messages.create(
+                    model=self.model, max_tokens=cfg.CLAUDE_MAX_TOKENS,
+                    system=system_for_call, tools=TOOLS, messages=claude_messages,
+                )
+                for block in response.content:
+                    if block.type == "text":
+                        text_parts.append(block.text)
+                        yield {"type": "text_delta", "text": block.text}
+
             for block in response.content:
-                if block.type == "text":
-                    text_parts.append(block.text)
-                    yield {"type": "text_delta", "text": block.text}
-                elif block.type == "tool_use":
+                if block.type == "tool_use":
                     tool_uses.append(block)
 
             full_text = "".join(text_parts)
@@ -705,7 +1075,26 @@ class ClaudeBrain:
 
             claude_messages.append({"role": "user", "content": tool_results})
 
-        yield {"type": "text_done", "text": full_text or "I ran into a loop processing tools. Here's what I found so far."}
+        # Ran out of iterations without finishing. Instead of a generic message,
+        # ask the model ONCE (no tools) for a real hand-back so the user knows what
+        # happened and what's needed — this is the "tell me when you're stuck" path.
+        handoff = ""
+        try:
+            claude_messages.append({"role": "user", "content": (
+                "You've reached the action limit without finishing this task. STOP taking actions now. "
+                "Write a short, plain hand-back to the user (no tool calls): (1) what you were trying to do, "
+                "(2) how far you got, (3) what blocked you, and (4) exactly what you need from them to continue "
+                "— or offer that they do it once while you watch in Shadow Mode.")})
+            resp = await self.client.messages.create(
+                model=self.model, max_tokens=600, system=system_for_call, messages=claude_messages,
+            )
+            handoff = "".join(b.text for b in resp.content if b.type == "text").strip()
+        except Exception:
+            handoff = ""
+
+        yield {"type": "text_done", "text": handoff or full_text or (
+            "I couldn't finish this and got stuck partway. Tell me the exact step I missed, "
+            "or do it once while I watch in Shadow Mode and I'll take over next time.")}
 
 
 def _convert_messages(messages: list[dict]) -> list[dict]:

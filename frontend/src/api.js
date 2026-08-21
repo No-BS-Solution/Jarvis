@@ -1,0 +1,94 @@
+/**
+ * JARVIS Worker OS — REST client.
+ * Thin fetch wrapper around the FastAPI backend at :8000.
+ */
+
+export const API_BASE = 'http://localhost:8000';
+
+async function req(path, opts = {}) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...opts,
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try { detail = (await res.json()).detail || detail; } catch { /* ignore */ }
+    throw new Error(detail);
+  }
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+export const api = {
+  // Workers
+  listWorkers: () => req('/api/workers'),
+  getWorker: (id) => req(`/api/workers/${id}`),
+  createWorker: (body) => req('/api/workers', { method: 'POST', body: JSON.stringify(body) }),
+  updateWorker: (id, body) => req(`/api/workers/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteWorker: (id) => req(`/api/workers/${id}`, { method: 'DELETE' }),
+  runWorker: (id, workflow_id) =>
+    req(`/api/workers/${id}/run`, { method: 'POST', body: JSON.stringify({ workflow_id }) }),
+  stopWorker: (id) => req(`/api/workers/${id}/stop`, { method: 'POST' }),
+  openApp: (app) => req('/api/open', { method: 'POST', body: JSON.stringify({ app }) }),
+
+  // Workflows
+  listWorkflows: (workerId) => req(`/api/workers/${workerId}/workflows`),
+  saveWorkflow: (workerId, body) =>
+    req(`/api/workers/${workerId}/workflows`, { method: 'POST', body: JSON.stringify(body) }),
+  parseWorkflow: (description) =>
+    req('/api/workflows/parse', { method: 'POST', body: JSON.stringify({ description }) }),
+
+  // Teaching
+  startTeaching: (worker_id) =>
+    req('/api/teaching/start', { method: 'POST', body: JSON.stringify({ worker_id }) }),
+  stopTeaching: (worker_id) =>
+    req('/api/teaching/stop', { method: 'POST', body: JSON.stringify({ worker_id }) }),
+
+  // Runs
+  listRuns: (workerId) => req(`/api/workers/${workerId}/runs`),
+  getRun: (runId) => req(`/api/runs/${runId}`),
+  runLog: (runId) => req(`/api/runs/${runId}/log`),
+  respondToRun: (runId, response) =>
+    req(`/api/runs/${runId}/respond`, { method: 'POST', body: JSON.stringify({ response }) }),
+
+  // Approvals (nothing irreversible without an explicit OK)
+  respondApproval: (approvalId, approved) =>
+    req(`/api/approvals/${approvalId}/respond`, { method: 'POST', body: JSON.stringify({ approved }) }),
+
+  // Email accounts (Settings — IMAP mailboxes)
+  listEmailAccounts: () => req('/api/email/accounts'),
+  addEmailAccount: (body) => req('/api/email/accounts', { method: 'POST', body: JSON.stringify(body) }),
+  patchEmailAccount: (id, active) =>
+    req(`/api/email/accounts/${id}`, { method: 'PATCH', body: JSON.stringify({ active }) }),
+  deleteEmailAccount: (id) => req(`/api/email/accounts/${id}`, { method: 'DELETE' }),
+  testEmailAccount: (body) => req('/api/email/accounts/test', { method: 'POST', body: JSON.stringify(body) }),
+
+  // Preferences (Settings)
+  getPreferences: () => req('/preferences'),
+  getPreferencesSchema: () => req('/preferences/schema'),
+  setPreferences: (prefs) => req('/preferences', { method: 'PUT', body: JSON.stringify({ preferences: prefs }) }),
+
+  // Apprentice
+  getApprentice: () => req('/api/apprentice'),
+  submitInterview: (answers) =>
+    req('/api/apprentice/interview', { method: 'POST', body: JSON.stringify({ answers }) }),
+
+  // Notes (meeting notes, action plans, summaries the apprentice saves)
+  listNotes: () => req('/api/notes'),
+  deleteNote: (name) => req(`/api/notes/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+
+  // Meetings (native capture: audio -> Whisper -> Claude)
+  meetingStatus: () => req('/api/meetings/status'),
+  startMeeting: () => req('/api/meetings/start', { method: 'POST' }),
+  stopMeeting: () => req('/api/meetings/stop', { method: 'POST' }),
+  listMeetings: () => req('/api/meetings'),
+
+  // Credentials
+  listCredentials: (workerId) => req(`/api/workers/${workerId}/credentials`),
+  saveCredential: (workerId, body) =>
+    req(`/api/workers/${workerId}/credentials`, { method: 'POST', body: JSON.stringify(body) }),
+  deleteCredential: (workerId, credId) =>
+    req(`/api/workers/${workerId}/credentials/${credId}`, { method: 'DELETE' }),
+};
+
+export const runStreamUrl = (runId) => `${API_BASE}/api/runs/${runId}/stream`;

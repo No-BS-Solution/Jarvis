@@ -211,3 +211,14 @@ class WhisperListener:
         full_text = " ".join(text_parts).strip()
         log.info(f"Transcription ({detected_lang}): \"{full_text}\"")
         return full_text
+
+
+# Shared instance so other modules (e.g. meeting capture) reuse the loaded model.
+_shared_listener: Optional["WhisperListener"] = None
+
+
+def get_listener() -> "WhisperListener":
+    global _shared_listener
+    if _shared_listener is None:
+        _shared_listener = WhisperListener()
+    return _shared_listener

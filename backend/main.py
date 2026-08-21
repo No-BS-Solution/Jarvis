@@ -40,6 +40,14 @@ from health_check import check_all
 from tools.scheduler import _active_reminders
 from tools.screen_watcher import TEMPLATES_DIR, watch_for, bootstrap_templates
 
+# ── Worker OS ─────────────────────────────────────────────────
+from db.database import init_db
+from events import bus
+from runtime import set_scheduler
+from workers.registry import WorkerRegistry
+from workers.scheduler import WorkerScheduler
+from api import api_router
+
 # ── Logging ───────────────────────────────────────────────────
 logging.basicConfig(
     level=logging.INFO,
@@ -228,9 +236,45 @@ async def lifespan(app: FastAPI):
     telegram._desktop_broadcast = _telegram_broadcast
     await telegram.start()
 
+    # ── Worker OS: DB, registry, scheduler ──
+    init_db()
+    registry = WorkerRegistry.get()
+    registry.load_all()
+    # Provision the single apprentice + its first skill on first run.
+    from apprentice import seed_apprentice
+    seed_apprentice(registry)
+    # Learned Playbook: drop rarely-used, stale lessons so it stays lean.
+    try:
+        from playbook import prune, count, seed_lessons
+        seed_lessons()
+        prune()
+        log.info(f"📘 Learned Playbook: {count()} lesson(s)")
+    except Exception as e:
+        log.warning(f"Playbook init skipped: {e}")
+    scheduler = WorkerScheduler(registry)
+    scheduler.load_all()
+    scheduler.start()
+    set_scheduler(scheduler)
+
+    # Bridge the worker/run event bus onto all connected desktop WebSocket clients.
+    async def _bus_to_ws(event: dict):
+        payload = json.dumps({"type": event.get("type", "event"), "data": event, "ts": _now()})
+        for ws in list(manager.active):
+            try:
+                await ws.send_text(payload)
+            except Exception:
+                pass
+
+    bus.subscribe_ws(_bus_to_ws)
+    log.info("🤖 Worker OS online — REST at /api, workers loaded, scheduler running")
+
     yield  # ── app is running ──
 
     # Cleanup
+    try:
+        scheduler.shutdown()
+    except Exception:
+        pass
     _stop_sleep_prevention()
     await telegram.stop()
     try:
@@ -253,6 +297,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ── Worker OS REST API (/api/...) ─────────────────────────────
+app.include_router(api_router)
 
 
 # ── Health Check ──────────────────────────────────────────────
