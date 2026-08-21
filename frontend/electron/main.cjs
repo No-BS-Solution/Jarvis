@@ -5,7 +5,7 @@
  * backend when packaged. CommonJS (.cjs) so `require` works under "type":"module".
  */
 
-const { app, BrowserWindow, globalShortcut, ipcMain } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, Notification } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 
@@ -62,9 +62,7 @@ function createWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
-// Renderer asks to be brought back to the front (e.g. after the agent finished
-// a task in the browser / another app). Reliably show + focus the window.
-ipcMain.on('jarvis:focus', () => {
+function bringToFront() {
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
@@ -72,6 +70,30 @@ ipcMain.on('jarvis:focus', () => {
   mainWindow.setAlwaysOnTop(true);
   mainWindow.focus();
   mainWindow.setAlwaysOnTop(false);
+}
+
+// Renderer asks to be brought back to the front (e.g. after the agent finished
+// a task in the browser / another app). Reliably show + focus the window.
+ipcMain.on('jarvis:focus', () => bringToFront());
+
+// Renderer asks to alert the user (e.g. JARVIS hit a wall and needs help while
+// you're in another app/browser). Show a native OS toast AND bring the window to
+// the front. Windows may block the focus-steal, but the toast always appears —
+// clicking it opens JARVIS. This is why the DESKTOP app is needed: a browser tab
+// can't do OS notifications or force itself in front of Brave/Chrome.
+ipcMain.on('jarvis:notify', (_e, payload) => {
+  const title = (payload && payload.title) || 'JARVIS';
+  const body = (payload && payload.body) || '';
+  try {
+    if (Notification.isSupported()) {
+      const n = new Notification({ title, body, silent: false });
+      n.on('click', () => bringToFront());
+      n.show();
+    }
+  } catch (e) { /* noop */ }
+  bringToFront();
+  // Flash the taskbar button if the OS refused to raise the window.
+  try { if (mainWindow && !mainWindow.isFocused()) mainWindow.flashFrame(true); } catch (e) { /* noop */ }
 });
 
 app.whenReady().then(() => {
