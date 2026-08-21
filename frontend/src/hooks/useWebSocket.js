@@ -6,7 +6,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
  * Manages the connection to the FastAPI backend and
  * exposes reactive state for the entire UI.
  */
-export function useWebSocket(url) {
+export function useWebSocket(url, { loadHistory = true } = {}) {
   const wsRef = useRef(null);
   const reconnectTimer = useRef(null);
   const idRef = useRef(0); // generation counter — ignore stale sockets
@@ -190,6 +190,17 @@ export function useWebSocket(url) {
             ts: Date.now(),
             tools: pendingToolsRef.current.slice(),
           }]);
+          // If the agent left JARVIS to work in the browser / another app,
+          // bring the JARVIS window back to the front so the user sees the result.
+          const LEAVES_JARVIS = new Set([
+            'open_application', 'browser_agent', 'smart_browser_execute',
+            'get_screen_state', 'take_screenshot', 'click', 'type_text',
+            'hotkey', 'scroll', 'control_app', 'ui_click', 'ui_type',
+          ]);
+          const leftJarvis = pendingToolsRef.current.some(t => LEAVES_JARVIS.has(t.tool));
+          if (leftJarvis && typeof window !== 'undefined' && window.jarvis?.focusWindow) {
+            try { window.jarvis.focusWindow(); } catch { /* noop */ }
+          }
           pendingToolsRef.current = [];
         }
         if (!data.cancelled) setState('idle'); // will become 'speaking' if TTS follows
@@ -227,6 +238,7 @@ export function useWebSocket(url) {
 
   /* ── Load persistent history on mount ────────────────── */
   useEffect(() => {
+    if (!loadHistory) return;   // worker chats start fresh, not from old global history
     fetch('http://localhost:8000/history?limit=200')
       .then(r => r.json())
       .then(res => {
@@ -239,7 +251,7 @@ export function useWebSocket(url) {
         }
       })
       .catch(() => {});
-  }, []);
+  }, [loadHistory]);
 
   /* ── Lifecycle ────────────────────────────────────── */
   useEffect(() => {

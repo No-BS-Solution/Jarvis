@@ -1,13 +1,26 @@
 {
-  "facts": [
-    {
-      "fact": "Remember to buy milk",
-      "learned_at": "2026-03-25T09:40:00"
-    }
-  ],
+  "work": {
+    "field": "",
+    "company": "HTEC",
+    "title": "Product design engineer",
+    "projects": [],
+    "skills": []
+  },
+  "routines": {
+    "workout": "",
+    "sleep_time": "23:00",
+    "wake_time": "7:00",
+    "commute": "",
+    "morning_routine": "",
+    "work_hours": "07:00-15:00"
+  },
+  "locations": {
+    "office": "Ljubljana",
+    "home": "Ljubljana, Rusjanov trg",
+    "favorites": []
+  },
   "contacts": [],
   "accounts": {
-    "social": [],
     "streaming": [],
     "email": [
       {
@@ -23,26 +36,81 @@
         "label": "johhny"
       }
     ],
+    "social": [],
     "messaging": []
   },
-  "routines": {
-    "workout": "",
-    "commute": "",
-    "work_hours": "07:00-15:00",
-    "morning_routine": "",
-    "sleep_time": "23:00",
-    "wake_time": "7:00"
-  },
-  "locations": {
-    "office": "Ljubljana",
-    "home": "Ljubljana, Rusjanov trg",
-    "favorites": []
-  },
-  "work": {
-    "title": "Product design engineer",
-    "company": "HTEC",
-    "field": "",
-    "skills": [],
-    "projects": []
+  "facts": [
+    {
+      "fact": "Remember to buy milk",
+      "learned_at": "2026-03-25T09:40:00"
+    },
+    {
+      "fact": "What's your role and your main responsibilities? → Product designer",
+      "learned_at": "2026-08-19T20:00:07",
+      "source": "interview"
+    },
+    {
+      "fact": "How should your messages and emails sound? (formal, friendly, brief…) → friendly but concise",
+      "learned_at": "2026-08-19T20:00:07",
+      "source": "interview"
+    },
+    {
+      "fact": "What should I NEVER do without asking you first? → never message the client without asking",
+      "learned_at": "2026-08-19T20:00:07",
+      "source": "interview"
+    },
+    {
+      "fact": "What's your role and your main responsibilities? → I am a senior product designer Responsibilities of the role: \n\nPerform primary and secondary research \n\nDraw wireframes \n\nStylize graphical user interfaces \n\nConnect wireframes and graphical user interfaces into interactive prototypes \n\nCreate presentations for the stakeholders \n\nCreate graphic communication: illustrations, typographic compositions, static digital layouts (e.g. digital ads, newsletters), video and photo material, signs, and iconography (i.e. icon sets) \n\nParticipate in ceremonies with the delivery teams - scrum meetings, planning, reviews, and retrospectives \n\nSupport the development team with any questions they may have \n\nContribute to the roadmap creation by working closely with senior product team members and stakeholders \n\nPerform other tasks assigned by direct manager",
+      "learned_at": "2026-08-19T20:14:07",
+      "source": "interview"
+    },
+    {
+      "fact": "Which apps do you use every day? (e.g. Teams, Chrome, Claude, Figma, email) → Teams, Chrome, Claude, Figma, email, outlook",
+      "learned_at": "2026-08-19T20:14:07",
+      "source": "interview"
+    },
+    {
+      "fact": "Which recurring tasks eat your time that you'd hand to me first? → Meetings notes and creating action points during the meeting and update along way how meeting is going and save them after the meeting",
+      "learned_at": "2026-08-19T20:14:07",
+      "source": "interview"
+    },
+    {
+      "fact": "How should your messages and emails sound? (formal, friendly, brief…) → Formal",
+      "learned_at": "2026-08-19T20:14:07",
+      "source": "interview"
+    },
+    {
+      "fact": "Who do you communicate with most — your team, specific clients? → My team and Clients team of like 10 people",
+      "learned_at": "2026-08-19T20:14:07",
+      "source": "interview"
+    },
+    {
+      "fact": "When are your meetings, and where should meeting notes & action plans go? → My meetings can happen whenever they happen and meeting notes and action plans should go here",
+      "learned_at": "2026-08-19T20:14:07",
+      "source": "interview"
+    },
+    {
+      "fact": "What should I NEVER do without asking you first? → hard-blocked on send/delete tools, actions",
+      "learned_at": "2026-08-19T20:14:07",
+      "source": "interview"
+    },
+    {
+      "fact": "Anything else I should know about how you like to work? → Thats it for now",
+      "learned_at": "2026-08-19T20:14:07",
+      "source": "interview"
+    }
+  ],
+  "apprentice": {
+    "interview_done": true,
+    "answers": {
+      "tone": "Formal",
+      "tools": "Teams, Chrome, Claude, Figma, email, outlook",
+      "handoff": "Meetings notes and creating action points during the meeting and update along way how meeting is going and save them after the meeting",
+      "role": "I am a senior product designer Responsibilities of the role: \n\nPerform primary and secondary research \n\nDraw wireframes \n\nStylize graphical user interfaces \n\nConnect wireframes and graphical user interfaces into interactive prototypes \n\nCreate presentations for the stakeholders \n\nCreate graphic communication: illustrations, typographic compositions, static digital layouts (e.g. digital ads, newsletters), video and photo material, signs, and iconography (i.e. icon sets) \n\nParticipate in ceremonies with the delivery teams - scrum meetings, planning, reviews, and retrospectives \n\nSupport the development team with any questions they may have \n\nContribute to the roadmap creation by working closely with senior product team members and stakeholders \n\nPerform other tasks assigned by direct manager",
+      "people": "My team and Clients team of like 10 people",
+      "extra": "Thats it for now",
+      "neverdo": "hard-blocked on send/delete tools, actions",
+      "meetings": "My meetings can happen whenever they happen and meeting notes and action plans should go here"
+    }
   }
 }

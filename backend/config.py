@@ -23,6 +23,34 @@ class Config:
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "")
 
+    # ── Email (IMAP, read-only, local) ────────────────────────
+    IMAP_HOST: str = os.getenv("JARVIS_IMAP_HOST", "imap.gmail.com")
+    IMAP_USER: str = os.getenv("JARVIS_IMAP_USER", "")
+    IMAP_PASSWORD: str = os.getenv("JARVIS_IMAP_PASSWORD", "")
+
+    @property
+    def EMAIL_ACCOUNTS(self) -> list[dict]:
+        """All configured mailboxes. Reads JARVIS_EMAIL_ACCOUNTS (JSON list of
+        {label, host, user, password}) plus the single IMAP_* vars as 'Primary'."""
+        import json as _json
+        accts: list[dict] = []
+        raw = os.getenv("JARVIS_EMAIL_ACCOUNTS", "").strip()
+        if raw:
+            try:
+                accts = _json.loads(raw)
+            except Exception:
+                accts = []
+        if self.IMAP_USER and self.IMAP_PASSWORD:
+            accts = [{"label": "Primary", "host": self.IMAP_HOST,
+                      "user": self.IMAP_USER, "password": self.IMAP_PASSWORD}] + accts
+        return accts
+
+    # ── Flow app integration (meetings live in Flow's local SQLite) ──
+    FLOW_DB: str = os.getenv(
+        "JARVIS_FLOW_DB",
+        str(Path(os.getenv("APPDATA", str(Path.home()))) / "Flow" / "flow.db"),
+    )
+
     # ── User ──────────────────────────────────────────────────
     USERNAME: str = os.getenv("JARVIS_USERNAME", "User")
     NOTES_DIR: Path = Path(os.getenv("JARVIS_NOTES_DIR", "~/Notes")).expanduser()

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 from datetime import datetime
 from pathlib import Path
 
@@ -128,3 +129,53 @@ async def create_note(title: str, content: str) -> str:
         return f"Note saved: {filepath}"
 
     return await asyncio.to_thread(_create)
+
+
+# ── File operations (move / rename / copy / delete / mkdir) ────
+# Destructive ops are approval-gated by the caller (brain.claude).
+async def file_operation(action: str, src: str = "", dst: str = "") -> str:
+    """Perform a filesystem operation. action: move|rename|copy|delete|mkdir."""
+    def _op() -> str:
+        try:
+            if action == "mkdir":
+                p = _resolve_path(src or dst)
+                p.mkdir(parents=True, exist_ok=True)
+                return f"Created folder: {p}"
+
+            if action in ("move", "rename"):
+                s = _resolve_path(src)
+                d = _resolve_path(dst)
+                if not s.exists():
+                    return f"Error: source not found: {s}"
+                d.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(s), str(d))
+                return f"{action.capitalize()}d {s.name} → {d}"
+
+            if action == "copy":
+                s = _resolve_path(src)
+                d = _resolve_path(dst)
+                if not s.exists():
+                    return f"Error: source not found: {s}"
+                d.parent.mkdir(parents=True, exist_ok=True)
+                if s.is_dir():
+                    shutil.copytree(str(s), str(d), dirs_exist_ok=True)
+                else:
+                    shutil.copy2(str(s), str(d))
+                return f"Copied {s.name} → {d}"
+
+            if action == "delete":
+                s = _resolve_path(src)
+                if not s.exists():
+                    return f"Error: not found: {s}"
+                if s.is_dir():
+                    shutil.rmtree(str(s))
+                else:
+                    s.unlink()
+                return f"Deleted {s}"
+
+            return f"Unknown file action: {action}"
+        except Exception as e:
+            log.error(f"file_operation {action} failed: {e}")
+            return f"File operation error: {e}"
+
+    return await asyncio.to_thread(_op)
