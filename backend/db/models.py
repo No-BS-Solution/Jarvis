@@ -100,6 +100,24 @@ class EmailAccount(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_utcnow)
 
 
+class Memory(SQLModel, table=True):
+    """A durable memory in JARVIS's knowledge tree — a fact about the user/world,
+    an entity (person/project/app), an episode (something that happened during a
+    run), or an auto-fetched summary (recent email/meetings). Retrieved by
+    keyword + recency relevance so only a few pertinent memories hit the prompt.
+    Designed so a semantic (embedding) index can be added later without a rewrite."""
+
+    id: str = Field(default_factory=_uid, primary_key=True)
+    kind: str = "fact"          # fact | entity | episode | summary
+    subject: str = ""           # short label (person / project / topic)
+    body: str = ""              # the memory content
+    keywords: str = ""          # space-separated keywords for retrieval
+    source: str = "chat"        # chat | autofetch | manual | worker
+    use_count: int = 0
+    created_at: datetime = Field(default_factory=_utcnow)
+    last_used: datetime = Field(default_factory=_utcnow)
+
+
 class Lesson(SQLModel, table=True):
     """A small, reusable thing JARVIS learned — from the user explaining how to get
     unstuck, from Shadow Mode, or entered manually. Retrieved by relevance at the

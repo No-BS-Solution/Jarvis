@@ -26,6 +26,7 @@ from config import cfg
 
 _OS = platform.system()
 from events import bus
+from concurrency import run_tool
 from db.database import session_scope
 from db.models import Worker as WorkerRow, WorkflowRun, Credential
 from credentials.vault import decrypt_credentials
@@ -343,7 +344,9 @@ class Worker:
                                 "tool": name, "input": _safe(tin)})
                 self._append_log(run_id, f"→ {name}({_short(_safe(tin))})", step_index=step_index)
 
-                result = await _route_tool(name, tin)
+                # Share the process-wide desktop lock with the chat brain and any
+                # other workers, so only one task drives the physical screen at a time.
+                result = await run_tool(name, lambda: _route_tool(name, tin))
 
                 screenshot_b64 = None
                 if isinstance(result, dict) and "screenshot_b64" in result:

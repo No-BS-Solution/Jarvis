@@ -17,3 +17,9 @@ token_*.json
 *.sqlite
 *.sqlite3
 jarvis.db
+
+# Tests
+.pytest_cache/
+
+# MCP — user's real server config (keep only the example)
+backend/mcp_servers.json

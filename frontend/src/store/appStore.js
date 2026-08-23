@@ -30,6 +30,12 @@ export const useAppStore = create((set, get) => ({
   toast: null, // { text, tone }
   setToast: (toast) => set({ toast }),
 
+  // ── Agent controlling the real desktop ─────────────────
+  // Set while JARVIS is out driving the browser / another app. The window
+  // steps aside so you watch the real screen; it pops back when done/stuck.
+  agentControlling: null, // { label } | null
+  setAgentControlling: (v) => set({ agentControlling: v }),
+
   // ── Workers data ───────────────────────────────────────
   workers: [],
   setWorkers: (workers) => set({ workers }),
@@ -62,10 +68,19 @@ export const useAppStore = create((set, get) => ({
   setPendingAmbiguity: (a) => set({ pendingAmbiguity: a }),
   clearAmbiguity: () => set({ pendingAmbiguity: null }),
 
-  // ── Approval gate ──────────────────────────────────────
-  pendingApproval: null, // { approval_id, action, detail }
-  setPendingApproval: (a) => set({ pendingApproval: a }),
-  clearApproval: () => set({ pendingApproval: null }),
+  // ── Approval gate (a QUEUE — parallel tasks can each need approval) ──
+  // The modal shows the head of the queue; resolving it reveals the next one.
+  approvalQueue: [], // [{ approval_id, action, detail }]
+  setPendingApproval: (a) =>
+    set((s) => (
+      // de-dupe by approval_id so a re-broadcast doesn't double-enqueue
+      s.approvalQueue.some((x) => x.approval_id === a.approval_id)
+        ? s
+        : { approvalQueue: [...s.approvalQueue, a] }
+    )),
+  clearApproval: () => set((s) => ({ approvalQueue: s.approvalQueue.slice(1) })),
+  clearApprovalById: (id) =>
+    set((s) => ({ approvalQueue: s.approvalQueue.filter((x) => x.approval_id !== id) })),
 
   // ── Helpers ────────────────────────────────────────────
   selectedWorker: () => {

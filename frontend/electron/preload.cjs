@@ -11,4 +11,7 @@ contextBridge.exposeInMainWorld('jarvis', {
   // Native OS toast + bring-to-front — used when JARVIS needs the user (hit a
   // wall / finished a background task) while they're in another app.
   notify: (payload) => ipcRenderer.send('jarvis:notify', payload),
+  // Step the window aside (minimize) while the agent drives the real desktop,
+  // so the user watches the actual app instead of a mirror inside JARVIS.
+  stepAside: () => ipcRenderer.send('jarvis:step-aside'),
 });

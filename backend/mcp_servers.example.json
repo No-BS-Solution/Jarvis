@@ -1,0 +1,17 @@
+{
+  "_comment": "Copy this to mcp_servers.json and set enabled:true to connect JARVIS to MCP servers. Requires `pip install mcp` and the server runners (npx / uvx). Tools appear to JARVIS as mcp__<name>__<tool> and run on the parallel API lane.",
+  "servers": [
+    {
+      "name": "filesystem",
+      "enabled": false,
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/Nikola"]
+    },
+    {
+      "name": "fetch",
+      "enabled": false,
+      "command": "uvx",
+      "args": ["mcp-server-fetch"]
+    }
+  ]
+}
