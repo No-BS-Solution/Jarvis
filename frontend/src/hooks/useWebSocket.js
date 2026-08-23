@@ -252,6 +252,10 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
       case 'error':
         setError(data.message);
         setState('idle');
+        // Show the error in the transcript so a failed turn is never silent.
+        if (data.message) {
+          setMessages(prev => [...prev, { role: 'jarvis', text: `⚠️ ${data.message}`, ts: Date.now(), isError: true }]);
+        }
         // Stuck — surface JARVIS so the user sees what went wrong.
         setAgentControlling(null);
         if (leftJarvisRef.current && typeof window !== 'undefined' && window.jarvis) {

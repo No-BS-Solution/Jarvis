@@ -485,16 +485,17 @@ TOOLS: list[dict] = [
     {
         "name": "read_webmail",
         "description": (
-            "Read recent emails from the user's ALREADY-LOGGED-IN webmail in the browser (Gmail, Outlook, "
-            "Proton, Yahoo) as TEXT — sender, subject, snippet. This is the PREFERRED way to check email: "
-            "the user is signed in, so no IMAP/passwords are needed. Uses a persistent browser profile "
-            "(sign in once, stays logged in). Great for triage, reports and summaries."
+            "Check the user's ALREADY-LOGGED-IN webmail in the browser and return precise, summary-ready text. "
+            "PREFERRED way to check email (no IMAP/passwords). It reads the UNREAD count from the sidebar and "
+            "OPENS the first unread messages to read their FULL bodies (not just inbox snippets), so summaries "
+            "are accurate. For 'check all my email', use provider='all' — it checks Gmail AND Outlook. Uses a "
+            "persistent browser profile (sign in once, stays logged in)."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "provider": {"type": "string", "description": "gmail | outlook | proton | yahoo, or a full mailbox URL. Default gmail."},
-                "limit": {"type": "integer", "description": "How many recent messages (default 15)."},
+                "provider": {"type": "string", "description": "'all' (Gmail + Outlook), or gmail | outlook | proton | yahoo, or a full mailbox URL. Default 'all'."},
+                "open_count": {"type": "integer", "description": "How many unread emails to fully open & read. 0 = auto (use the sidebar unread count, capped). Set e.g. 3 to limit."},
             },
         },
     },
@@ -667,10 +668,13 @@ def _build_system_prompt() -> str:
         f"open its website, NEVER click a browser bookmark/tab for it, and NEVER try to log in on the web — the "
         f"desktop app is already signed in. Only fall back to the browser if opening the desktop app truly fails.\n\n"
         f"EMAIL & CALENDAR:\n"
-        f"📧 CHECKING EMAIL: the user is ALREADY LOGGED IN to their webmail in the browser. To check/triage/"
-        f"summarise email, use read_webmail(provider) — it reads the logged-in inbox as text (no passwords, no "
-        f"IMAP). For a specific message, use open_email(provider, query) to open and read the full body. Only fall "
-        f"back to read_emails (IMAP) if the browser path fails. Default provider: {prefs.get('email_app', 'gmail')}.\n"
+        f"📧 CHECKING EMAIL: the user is ALREADY LOGGED IN to their webmail in the browser. When they say "
+        f"'check my email' or 'check all my email', call read_webmail(provider='all') — it checks BOTH Gmail AND "
+        f"Outlook, reads the unread count from each sidebar, and OPENS the first unread messages to read their "
+        f"full bodies so your summary is precise (don't rely on inbox snippets alone). Use provider='gmail' or "
+        f"'outlook' to check just one. For one specific message, use open_email(provider, query). Fall back to "
+        f"read_emails (IMAP) only if the browser path fails. After checking, give a per-mailbox summary: how many "
+        f"unread, and a tight bullet per important message with who/what/any action needed.\n"
         f"For calendar: {prefs.get('calendar_app', 'google_calendar')}. Web services → browser_agent. Native apps → control_app.\n\n"
         f"{notes_instructions}\n"
         f"OPERATING SYSTEM: You are running on {_OS}. "
@@ -914,8 +918,8 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
 
         elif name == "read_webmail":
             from tools.webmail import read_webmail
-            return await read_webmail(provider=input_data.get("provider", "gmail"),
-                                      limit=int(input_data.get("limit", 15)))
+            return await read_webmail(provider=input_data.get("provider", "all"),
+                                      open_count=int(input_data.get("open_count", 0)))
 
         elif name == "open_email":
             from tools.webmail import open_email

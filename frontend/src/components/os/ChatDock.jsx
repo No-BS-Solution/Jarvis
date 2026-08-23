@@ -15,12 +15,24 @@ export default function ChatDock() {
   const setChatActive = useAppStore((s) => s.setChatActive);
   const [value, setValue] = React.useState('');
   const scrollRef = useRef(null);
+  const inputRef = useRef(null);
 
   const busy = ['thinking', 'responding'].includes(state);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, response, busy]);
+
+  // Paste: ask the Electron main process to insert the clipboard as typed text
+  // (updates this React input). If not in Electron, fall back to the browser.
+  const doPaste = React.useCallback((e) => {
+    if (window.jarvis?.paste) {
+      e?.preventDefault?.();
+      window.jarvis.paste();
+      return;
+    }
+    // Browser fallback (non-Electron): let the native paste happen.
+  }, []);
 
   const submit = () => {
     const t = value.trim();
@@ -82,11 +94,15 @@ export default function ChatDock() {
           borderRadius: 999, boxShadow: 'var(--glass-shadow)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)',
         }}>
           <input
+            ref={inputRef}
             value={value}
             placeholder="Ask something…"
             onChange={(e) => setValue(e.target.value)}
             onFocus={() => { if (messages.length) setChatActive(true); }}
-            onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) { doPaste(e); return; }
+              if (e.key === 'Enter') submit();
+            }}
             style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', fontSize: 15, color: 'var(--ink)' }}
           />
           <button onClick={submit} disabled={!value.trim()} title="Send" className="glass-hoverable" style={{
