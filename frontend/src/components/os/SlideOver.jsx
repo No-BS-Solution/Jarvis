@@ -7,7 +7,7 @@ import React from 'react';
 export default function SlideOver({ open, onClose, title, icon, children }) {
   if (!open) return null;
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex' }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1800, display: 'flex' }}>
       <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: 'rgba(20,20,30,0.25)', animation: 'fadeIn var(--duration-ui) var(--ease-ui)' }} />
       <div style={{
         position: 'relative', width: '100%', height: '100%',
