@@ -106,3 +106,31 @@ input, textarea { font-family: inherit; }
 .md-body code { font-family: var(--font-mono); font-size: 12px; background: rgba(0,0,0,0.06); padding: 1px 5px; border-radius: 4px; }
 .md-body pre { background: rgba(0,0,0,0.06); padding: 10px; border-radius: 8px; overflow-x: auto; }
 .md-body a { color: var(--os-accent); }
+
+/* GitHub-flavored markdown tables (action plans, meeting notes) */
+.md-body table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 10px 0;
+  font-size: 12.5px;
+  display: block;
+  overflow-x: auto;
+}
+.md-body thead th {
+  background: rgba(0,0,0,0.05);
+  font-weight: 700;
+  text-align: left;
+}
+.md-body th, .md-body td {
+  border: 1px solid var(--glass-border, rgba(0,0,0,0.12));
+  padding: 6px 10px;
+  vertical-align: top;
+  white-space: normal;
+}
+.md-body tbody tr:nth-child(even) { background: rgba(0,0,0,0.02); }
+.md-body blockquote {
+  margin: 8px 0;
+  padding: 2px 12px;
+  border-left: 3px solid var(--glass-border, rgba(0,0,0,0.15));
+  color: var(--ink-2, #444);
+}

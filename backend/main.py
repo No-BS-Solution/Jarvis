@@ -251,10 +251,35 @@ async def lifespan(app: FastAPI):
         log.info(f"📘 Learned Playbook: {count()} lesson(s)")
     except Exception as e:
         log.warning(f"Playbook init skipped: {e}")
+    # Memory tree: keep it lean (transient episodes/summaries expire).
+    try:
+        from memory_tree import prune as memory_prune, count as memory_count
+        memory_prune()
+        log.info(f"🧠 Memory tree: {memory_count()} memory(ies)")
+    except Exception as e:
+        log.warning(f"Memory tree init skipped: {e}")
+
+    # MCP: connect to any configured Model Context Protocol servers (optional).
+    try:
+        from mcp_client import mcp_manager
+        await mcp_manager.startup()
+        if mcp_manager.tool_defs():
+            log.info(f"🔌 MCP: {len(mcp_manager.tool_defs())} external tool(s) available")
+    except Exception as e:
+        log.warning(f"MCP startup skipped: {e}")
+
     scheduler = WorkerScheduler(registry)
     scheduler.load_all()
     scheduler.start()
     set_scheduler(scheduler)
+
+    # Auto-fetch: pull recent email/meetings into the memory tree on a cadence so
+    # answers come from warm local memory instead of a live fetch each time.
+    try:
+        from autofetch import register_autofetch
+        register_autofetch(scheduler.scheduler)
+    except Exception as e:
+        log.warning(f"Auto-fetch not scheduled: {e}")
 
     # Bridge the worker/run event bus onto all connected desktop WebSocket clients.
     async def _bus_to_ws(event: dict):
@@ -277,6 +302,11 @@ async def lifespan(app: FastAPI):
         pass
     _stop_sleep_prevention()
     await telegram.stop()
+    try:
+        from mcp_client import mcp_manager
+        await mcp_manager.shutdown()
+    except Exception:
+        pass
     try:
         from tools.browser import close_browser
         await close_browser()

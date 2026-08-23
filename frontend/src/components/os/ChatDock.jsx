@@ -1,7 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { useWebSocket } from '../../hooks/useWebSocket';
 import { useAppStore } from '../../store/appStore';
+import ActivityTrace from './ActivityTrace';
 
 /**
  * Chat surface. The bottom pill is always present; once a conversation starts it
@@ -55,24 +57,16 @@ export default function ChatDock() {
               <div style={{ margin: 'auto', color: 'var(--ink-3)', fontSize: 13 }}>Ask the apprentice anything…</div>
             )}
             {messages.map((m, i) => (
-              <Bubble key={i} role={m.role === 'jarvis' ? 'assistant' : 'user'} text={m.text} />
+              <React.Fragment key={i}>
+                {m.role === 'jarvis' && m.tools?.length > 0 && <ActivityTrace tools={m.tools} />}
+                <Bubble role={m.role === 'jarvis' ? 'assistant' : 'user'} text={m.text} />
+              </React.Fragment>
             ))}
             {busy && toolCalls.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignSelf: 'flex-start', maxWidth: '80%' }}>
-                {toolCalls.map((t, i) => (
-                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--ink-2)',
-                    background: 'var(--glass-strong)', border: '1px solid var(--glass-border)', borderRadius: 10, padding: '7px 11px' }}>
-                    <span style={{ color: 'var(--os-accent)' }}>⚡</span>
-                    <span style={{ fontFamily: 'var(--font-mono)' }}>{t.tool}</span>
-                    <span style={{ color: 'var(--ink-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {t.result || (t.input && JSON.stringify(t.input))}
-                    </span>
-                  </div>
-                ))}
-              </div>
+              <ActivityTrace tools={toolCalls} live defaultOpen />
             )}
             {state === 'responding' && response && <Bubble role="assistant" text={response} streaming />}
-            {state === 'thinking' && (
+            {state === 'thinking' && toolCalls.length === 0 && (
               <div style={{ display: 'flex', gap: 5, alignItems: 'center', padding: '4px 2px' }}>
                 <Dotty /> <Dotty d={0.15} /> <Dotty d={0.3} />
                 <span style={{ fontSize: 12, color: 'var(--ink-3)', marginLeft: 4 }}>working…</span>
@@ -131,7 +125,7 @@ function Bubble({ role, text, streaming }) {
           <span style={{ whiteSpace: 'pre-wrap' }}>{text}</span>
         ) : (
           <div className="md-body" style={{ position: 'relative' }}>
-            <ReactMarkdown>{text || ''}</ReactMarkdown>
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{text || ''}</ReactMarkdown>
             {streaming && <span style={{ animation: 'blink 1s steps(2,start) infinite', fontWeight: 700 }}>▌</span>}
           </div>
         )}

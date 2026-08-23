@@ -76,6 +76,14 @@ function bringToFront() {
 // a task in the browser / another app). Reliably show + focus the window.
 ipcMain.on('jarvis:focus', () => bringToFront());
 
+// Renderer asks JARVIS to step aside while the agent drives the real desktop.
+// Minimizing gets the window out of the way (and off whatever it's controlling)
+// so the user watches the actual app; bringToFront() pops it back when done.
+ipcMain.on('jarvis:step-aside', () => {
+  if (!mainWindow) return;
+  try { mainWindow.minimize(); } catch (e) { /* noop */ }
+});
+
 // Renderer asks to alert the user (e.g. JARVIS hit a wall and needs help while
 // you're in another app/browser). Show a native OS toast AND bring the window to
 // the front. Windows may block the focus-steal, but the toast always appears —

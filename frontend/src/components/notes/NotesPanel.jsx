@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import SlideOver from '../os/SlideOver';
 import Button from '../shared/Button';
 import { Doc } from '../shared/Icons';
@@ -75,7 +76,7 @@ export default function NotesPanel() {
                 <Button variant="danger" size="sm" onClick={() => remove(selected.name)}>Delete</Button>
               </div>
               <div className="md-body" style={{ fontSize: 13.5, color: 'var(--ink)', lineHeight: 1.6 }}>
-                <ReactMarkdown>{stripFrontmatter(selected.content)}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{stripFrontmatter(selected.content)}</ReactMarkdown>
               </div>
             </>
           ) : (

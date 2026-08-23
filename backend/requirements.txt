@@ -45,3 +45,11 @@ sse-starlette>=1.8.0
 
 # Windows native UI automation (reliable, token-free desktop control)
 pywinauto>=0.6.8 ; sys_platform == "win32"
+
+# MCP client — connect JARVIS to Model Context Protocol servers (optional; if
+# absent, JARVIS runs with its built-in tools only)
+mcp>=1.0.0
+
+# Tests
+pytest>=8.0.0
+pytest-asyncio>=0.23.0

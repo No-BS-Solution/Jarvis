@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useAppStore } from '../store/appStore';
+import { LEAVES_JARVIS, humanizeTool } from '../activity';
 
 /**
  * JARVIS WebSocket hook.
@@ -25,7 +27,16 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
   const [integrations, setIntegrations] = useState({}); // from STATUS message
   const [error, setError] = useState(null);
   const [messages, setMessages] = useState([]);         // persistent chat history
-  const pendingToolsRef = useRef([]);                   // tools used in current turn
+  // Full {tool, input, result, ts} objects for the in-flight turn. Source of
+  // truth — mirrored into `toolCalls` state for rendering and snapshotted onto
+  // the assistant message when the turn completes.
+  const pendingToolsRef = useRef([]);
+
+  // Whether the agent has stepped out to the real desktop this turn (so we only
+  // fire the step-aside / native toast once, and only bring back if we left).
+  const leftJarvisRef = useRef(false);
+
+  const setAgentControlling = useAppStore((s) => s.setAgentControlling);
 
   // TTS audio callback — set by App.jsx
   const onTtsAudioRef = useRef(null);
@@ -38,6 +49,8 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
       if (msg.type === 'text_input' && msg.data?.text) {
         setMessages(prev => [...prev, { role: 'user', text: msg.data.text, ts: Date.now() }]);
         pendingToolsRef.current = [];
+        leftJarvisRef.current = false;
+        setToolCalls([]);
       }
       wsRef.current.send(JSON.stringify(msg));
     }
@@ -112,6 +125,7 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
           setResponse('');
           setToolCalls([]);
           pendingToolsRef.current = [];
+          leftJarvisRef.current = false;
         }
         break;
 
@@ -133,55 +147,61 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
         // Don't clear toolCalls here — multi-step tool loops need to keep previous calls visible
         break;
 
-      case 'tool_call':
-        setToolCalls(prev => [...prev, {
-          tool: data.tool,
-          input: data.input,
-          result: null,
-          ts: Date.now(),
-        }]);
-        pendingToolsRef.current = [...pendingToolsRef.current, { tool: data.tool }];
-        break;
+      case 'tool_call': {
+        const entry = { tool: data.tool, input: data.input, result: null, ts: Date.now() };
+        pendingToolsRef.current = [...pendingToolsRef.current, entry];
+        setToolCalls(pendingToolsRef.current.slice());
 
-      case 'tool_result':
-        setToolCalls(prev => {
-          const updated = [...prev];
-          // Find the last matching tool without a result
-          for (let i = updated.length - 1; i >= 0; i--) {
-            if (updated[i].tool === data.tool && !updated[i].result) {
-              updated[i] = { ...updated[i], result: data.summary };
-              break;
-            }
+        // First time JARVIS leaves to drive the real desktop this turn: step the
+        // window aside so the user watches the actual app, not a mirror of it.
+        if (LEAVES_JARVIS.has(data.tool) && !leftJarvisRef.current) {
+          leftJarvisRef.current = true;
+          const { label } = humanizeTool(data.tool, data.input);
+          setAgentControlling({ label });
+          if (typeof window !== 'undefined' && window.jarvis) {
+            try { window.jarvis.stepAside?.(); } catch { /* noop */ }
           }
-          return updated;
-        });
+        }
         break;
+      }
 
-      case 'browser_step':
-        // Update the browser_agent tool call with step progress
-        setToolCalls(prev => {
-          const updated = [...prev];
-          for (let i = updated.length - 1; i >= 0; i--) {
-            if (updated[i].tool === 'browser_agent') {
-              updated[i] = {
-                ...updated[i],
-                browserStep: data.step,
-                browserSummary: data.summary,
-                browserUrl: data.url,
-              };
-              break;
-            }
+      case 'tool_result': {
+        const list = pendingToolsRef.current;
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (list[i].tool === data.tool && list[i].result == null) {
+            list[i] = { ...list[i], result: data.summary };
+            break;
           }
-          return updated;
-        });
+        }
+        setToolCalls(list.slice());
         break;
+      }
+
+      case 'browser_step': {
+        // Fold browser-agent progress into its tool entry.
+        const list = pendingToolsRef.current;
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (list[i].tool === 'browser_agent') {
+            list[i] = {
+              ...list[i],
+              browserStep: data.step,
+              browserSummary: data.summary,
+              browserUrl: data.url,
+            };
+            break;
+          }
+        }
+        setToolCalls(list.slice());
+        break;
+      }
 
       case 'response_text':
         setState('responding');
         setResponse(prev => prev + (data.chunk || ''));
         break;
 
-      case 'response_done':
+      case 'response_done': {
+        const leftJarvis = leftJarvisRef.current;
         if (data.text) {
           setResponse(data.text);
           setMessages(prev => [...prev, {
@@ -190,28 +210,25 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
             ts: Date.now(),
             tools: pendingToolsRef.current.slice(),
           }]);
-          // If the agent left JARVIS to work in the browser / another app,
-          // bring the JARVIS window back to the front so the user sees the result.
-          const LEAVES_JARVIS = new Set([
-            'open_application', 'browser_agent', 'smart_browser_execute',
-            'get_screen_state', 'take_screenshot', 'click', 'type_text',
-            'hotkey', 'scroll', 'control_app', 'ui_click', 'ui_type',
-          ]);
-          const leftJarvis = pendingToolsRef.current.some(t => LEAVES_JARVIS.has(t.tool));
-          if (leftJarvis && typeof window !== 'undefined' && window.jarvis) {
-            // Bring JARVIS forward AND fire a native toast, so if you're in Brave/
-            // Chrome you still see that it finished or needs you — with the summary.
-            try { window.jarvis.focusWindow?.(); } catch { /* noop */ }
+        }
+        // The turn is over — stop treating the desktop as "controlled" and bring
+        // JARVIS back to the front so you see the result. Native toast only when
+        // it actually left (so plain chat replies don't nag you).
+        setAgentControlling(null);
+        if (typeof window !== 'undefined' && window.jarvis) {
+          try { window.jarvis.focusWindow?.(); } catch { /* noop */ }
+          if (leftJarvis && data.text) {
             try {
               const snippet = (data.text || '').replace(/\s+/g, ' ').trim().slice(0, 160);
               window.jarvis.notify?.({ title: 'JARVIS', body: snippet || 'Task finished — open JARVIS.' });
             } catch { /* noop */ }
           }
-          pendingToolsRef.current = [];
         }
-        if (!data.cancelled) setState('idle'); // will become 'speaking' if TTS follows
-        else setState('idle');
+        pendingToolsRef.current = [];
+        leftJarvisRef.current = false;
+        setState('idle');
         break;
+      }
 
       case 'speaking':
         if (data.active) setState('speaking');
@@ -235,12 +252,19 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
       case 'error':
         setError(data.message);
         setState('idle');
+        // Stuck — surface JARVIS so the user sees what went wrong.
+        setAgentControlling(null);
+        if (leftJarvisRef.current && typeof window !== 'undefined' && window.jarvis) {
+          try { window.jarvis.focusWindow?.(); } catch { /* noop */ }
+          try { window.jarvis.notify?.({ title: 'JARVIS needs you', body: (data.message || 'Something went wrong.').slice(0, 160) }); } catch { /* noop */ }
+        }
+        leftJarvisRef.current = false;
         break;
 
       default:
         console.log('[JARVIS] Unknown message type:', type);
     }
-  }, []);
+  }, [setAgentControlling]);
 
   /* ── Load persistent history on mount ────────────────── */
   useEffect(() => {

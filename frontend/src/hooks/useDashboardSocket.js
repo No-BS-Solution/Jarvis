@@ -10,7 +10,7 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
   const updateWorkerStatus = useAppStore((s) => s.updateWorkerStatus);
   const setPendingAmbiguity = useAppStore((s) => s.setPendingAmbiguity);
   const setPendingApproval = useAppStore((s) => s.setPendingApproval);
-  const clearApproval = useAppStore((s) => s.clearApproval);
+  const clearApprovalById = useAppStore((s) => s.clearApprovalById);
   const setToast = useAppStore((s) => s.setToast);
   const wsRef = useRef(null);
   const cbRef = useRef(onRunComplete);
@@ -60,7 +60,7 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
             }
             break;
           case 'approval_resolved':
-            clearApproval();
+            clearApprovalById(data.approval_id);
             break;
           case 'run_complete':
             setToast(data.status === 'success'
@@ -85,5 +85,5 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
       clearTimeout(reconnect);
       try { wsRef.current?.close(); } catch { /* noop */ }
     };
-  }, [url, updateWorkerStatus, setPendingAmbiguity, setPendingApproval, clearApproval, setToast]);
+  }, [url, updateWorkerStatus, setPendingAmbiguity, setPendingApproval, clearApprovalById, setToast]);
 }

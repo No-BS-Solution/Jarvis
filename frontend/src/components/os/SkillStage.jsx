@@ -15,6 +15,7 @@ export default function SkillStage() {
   const selectSkill = useAppStore((s) => s.selectSkill);
   const activeRunId = useAppStore((s) => s.activeRunId);
   const setActiveRunId = useAppStore((s) => s.setActiveRunId);
+  const agentControlling = useAppStore((s) => s.agentControlling);
 
   const { skills } = useSkills(worker?.id);
   const skill = skills.find((sk) => sk.id === selectedSkillId) || skills[0] || null;
@@ -108,8 +109,31 @@ export default function SkillStage() {
         <div style={{ fontSize: 12, color: 'var(--ink-3)' }}>{actionText}</div>
       </div>
 
-      {/* ── live preview (watch it work) ── */}
-      {running && preview && (preview.content || preview.kind === 'image') && (
+      {/* When JARVIS is out driving the real desktop, don't mirror the screen
+          inside here — you can see the actual app. Show a compact status instead. */}
+      {agentControlling ? (
+        <div style={{ padding: '14px 22px 0' }}>
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 12, padding: '14px 16px',
+            border: '1px solid var(--glass-border)', borderRadius: 14,
+            background: 'var(--run-soft)', animation: 'previewIn 260ms var(--ease-ui)',
+          }}>
+            <span style={{ width: 10, height: 10, borderRadius: '50%', background: 'var(--run)',
+              animation: 'runPulse 1.4s ease-in-out infinite', flexShrink: 0 }} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--run)' }}>
+                Working on your desktop{agentControlling.label ? ` · ${agentControlling.label}` : ''}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 2 }}>
+                Watch the real app — JARVIS will come back when it's done or needs you.
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ── live preview (watch it work) — hidden while controlling desktop ── */}
+      {!agentControlling && running && preview && (preview.content || preview.kind === 'image') && (
         <div style={{ padding: '14px 22px 0' }}>
           <div style={{
             border: '1px solid var(--glass-border)', borderRadius: 14, overflow: 'hidden',

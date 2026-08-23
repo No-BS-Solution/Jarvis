@@ -20,6 +20,7 @@ import anthropic
 
 from config import cfg
 from events import bus
+from concurrency import run_tool
 from tools.desktop import DESKTOP_TOOLS, DESKTOP_TOOL_NAMES, execute_desktop_tool
 
 _OS = platform.system()  # 'Windows' | 'Darwin' | 'Linux'
@@ -482,11 +483,42 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "read_webmail",
+        "description": (
+            "Read recent emails from the user's ALREADY-LOGGED-IN webmail in the browser (Gmail, Outlook, "
+            "Proton, Yahoo) as TEXT — sender, subject, snippet. This is the PREFERRED way to check email: "
+            "the user is signed in, so no IMAP/passwords are needed. Uses a persistent browser profile "
+            "(sign in once, stays logged in). Great for triage, reports and summaries."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "provider": {"type": "string", "description": "gmail | outlook | proton | yahoo, or a full mailbox URL. Default gmail."},
+                "limit": {"type": "integer", "description": "How many recent messages (default 15)."},
+            },
+        },
+    },
+    {
+        "name": "open_email",
+        "description": (
+            "Open ONE specific email in the logged-in webmail and read its full body as TEXT (for a detailed "
+            "summary or report). For Gmail, `query` searches (e.g. sender or subject) and opens the top hit."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "provider": {"type": "string", "description": "gmail | outlook | proton | yahoo. Default gmail."},
+                "query": {"type": "string", "description": "Search terms to find the email (sender, subject, keywords)."},
+            },
+            "required": ["query"],
+        },
+    },
+    {
         "name": "read_emails",
         "description": (
-            "Read recent UNREAD emails from Gmail as plain TEXT (sender, subject, preview). "
-            "Fast, local, and cheap — NO screenshots. ALWAYS prefer this over opening a browser to "
-            "check or triage email. Optionally filter by sender."
+            "Read recent UNREAD emails via IMAP as plain TEXT (sender, subject, preview). FALLBACK only — "
+            "prefer read_webmail (the browser is already logged in). Use this only if IMAP is configured and "
+            "the browser path fails. Optionally filter by sender."
         ),
         "input_schema": {
             "type": "object",
@@ -616,6 +648,13 @@ def _build_system_prompt() -> str:
         f"You understand English, Serbian (srpski), and Slovenian (slovenščina).\n"
         f"DEFAULT to {default_lang} unless the user's message is clearly in another supported language.\n"
         f"If the user writes/speaks in Serbian, respond in Serbian. Same for Slovenian.\n\n"
+        f"⚡ DO INDEPENDENT THINGS AT ONCE: when the user asks for several things that don't depend on each "
+        f"other (e.g. 'check my email AND find where to buy an MX2 in Ljubljana'), issue ALL the independent tool "
+        f"calls TOGETHER in the same turn — JARVIS runs API/text lookups (read_emails, web_search, read_meetings, "
+        f"get_weather, read_file…) in parallel and merges the results, so it's much faster. Only sequence tool calls "
+        f"when one genuinely needs another's output first. EXCEPTION: never batch desktop/GUI control actions "
+        f"(click, type_text, ui_click, open_application, browser_agent…) — those drive the one physical screen and "
+        f"must happen one at a time, in order.\n\n"
         f"SMART TOOL ROUTING — THINK BEFORE USING THE BROWSER:\n"
         f"  1. YOUR OWN KNOWLEDGE (no tool): facts, math, conversions, advice, recipes → just answer.\n"
         f"  2. get_weather: ANY weather/temperature/forecast question. NEVER use browser for weather.\n"
@@ -628,8 +667,11 @@ def _build_system_prompt() -> str:
         f"open its website, NEVER click a browser bookmark/tab for it, and NEVER try to log in on the web — the "
         f"desktop app is already signed in. Only fall back to the browser if opening the desktop app truly fails.\n\n"
         f"EMAIL & CALENDAR:\n"
-        f"For email, use: {prefs.get('email_app', 'gmail')}. For calendar: {prefs.get('calendar_app', 'google_calendar')}.\n"
-        f"Web services → browser_agent. Native apps → control_app.\n\n"
+        f"📧 CHECKING EMAIL: the user is ALREADY LOGGED IN to their webmail in the browser. To check/triage/"
+        f"summarise email, use read_webmail(provider) — it reads the logged-in inbox as text (no passwords, no "
+        f"IMAP). For a specific message, use open_email(provider, query) to open and read the full body. Only fall "
+        f"back to read_emails (IMAP) if the browser path fails. Default provider: {prefs.get('email_app', 'gmail')}.\n"
+        f"For calendar: {prefs.get('calendar_app', 'google_calendar')}. Web services → browser_agent. Native apps → control_app.\n\n"
         f"{notes_instructions}\n"
         f"OPERATING SYSTEM: You are running on {_OS}. "
         + (
@@ -754,6 +796,11 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
     """Dispatch a tool call. Returns str or dict with screenshot_b64."""
     global _last_screenshot_time
     try:
+        # ── MCP tools (external servers) ──
+        from mcp_client import is_mcp_tool, mcp_manager
+        if is_mcp_tool(name):
+            return await mcp_manager.call(name, input_data)
+
         # ── Explicit approval request from the model ──
         if name == "request_approval":
             approved = await _request_approval(
@@ -830,6 +877,16 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
         elif name == "web_search":
             from tools.web_search import web_search
             return await web_search(input_data["query"])
+
+        elif name == "read_webmail":
+            from tools.webmail import read_webmail
+            return await read_webmail(provider=input_data.get("provider", "gmail"),
+                                      limit=int(input_data.get("limit", 15)))
+
+        elif name == "open_email":
+            from tools.webmail import open_email
+            return await open_email(provider=input_data.get("provider", "gmail"),
+                                    query=input_data.get("query", ""))
 
         elif name == "read_emails":
             from tools.email import get_emails
@@ -938,6 +995,12 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
 
         elif name == "learn_user_fact":
             learn_fact(input_data["fact"])
+            # Mirror into the durable memory tree so it's recalled by relevance later.
+            try:
+                from memory_tree import remember
+                remember(input_data["fact"], kind="fact", source="chat")
+            except Exception:
+                pass
             return "✅ Fact saved to user profile."
 
         elif name == "add_user_email_account":
@@ -998,9 +1061,24 @@ class ClaudeBrain:
                 from playbook import relevant_block
                 block = relevant_block(last_user, username=cfg.USERNAME)
                 if block:
-                    system_for_call = self.system_prompt + "\n\n" + block
+                    system_for_call = system_for_call + "\n\n" + block
+                # Durable memory tree: inject a few relevant facts/entities/episodes.
+                try:
+                    from memory_tree import relevant_block as memory_block
+                    mblock = memory_block(last_user)
+                    if mblock:
+                        system_for_call = system_for_call + "\n\n" + mblock
+                except Exception:
+                    pass
         except Exception:
             pass
+
+        # Built-in tools + any tools exposed by connected MCP servers.
+        try:
+            from mcp_client import mcp_manager
+            active_tools = TOOLS + mcp_manager.tool_defs()
+        except Exception:
+            active_tools = TOOLS
 
         for _ in range(max_iterations):
             text_parts: list[str] = []
@@ -1012,7 +1090,7 @@ class ClaudeBrain:
                     model=self.model,
                     max_tokens=cfg.CLAUDE_MAX_TOKENS,
                     system=system_for_call,
-                    tools=TOOLS,
+                    tools=active_tools,
                     messages=claude_messages,
                 ) as stream:
                     async for delta in stream.text_stream:
@@ -1023,7 +1101,7 @@ class ClaudeBrain:
                 # Fallback to non-streaming if streaming isn't available.
                 response = await self.client.messages.create(
                     model=self.model, max_tokens=cfg.CLAUDE_MAX_TOKENS,
-                    system=system_for_call, tools=TOOLS, messages=claude_messages,
+                    system=system_for_call, tools=active_tools, messages=claude_messages,
                 )
                 for block in response.content:
                     if block.type == "text":
@@ -1043,12 +1121,25 @@ class ClaudeBrain:
             # Add assistant turn
             claude_messages.append({"role": "assistant", "content": response.content})
 
-            # Execute tools and collect results
-            tool_results = []
+            # ── Execute tools — in PARALLEL across lanes ──────────────
+            # Claude often returns several independent tool calls in one turn
+            # (e.g. read_emails + web_search). Run them concurrently: API/text
+            # tools fan out, desktop-control tools serialize behind the shared
+            # desktop lock (one physical screen). Results are streamed to the UI
+            # as each completes, then reassembled in the original order the API
+            # requires.
+            # Announce every call up front so the UI shows them all as started.
             for tool_use in tool_uses:
                 yield {"type": "tool_call", "tool": tool_use.name, "input": tool_use.input}
 
-                result = await _execute_tool(tool_use.name, tool_use.input)
+            async def _run(tu):
+                res = await run_tool(tu.name, lambda: _execute_tool(tu.name, tu.input))
+                return tu, res
+
+            blocks_by_id: dict[str, dict] = {}
+            tasks = [asyncio.ensure_future(_run(tu)) for tu in tool_uses]
+            for fut in asyncio.as_completed(tasks):
+                tool_use, result = await fut
 
                 screenshot_b64 = None
                 if isinstance(result, dict) and "screenshot_b64" in result:
@@ -1059,20 +1150,20 @@ class ClaudeBrain:
 
                 yield {"type": "tool_result", "tool": tool_use.name, "result": result_str, "screenshot_b64": screenshot_b64}
 
-                # Build tool result content block
                 content: list[dict] = [{"type": "text", "text": result_str}]
                 if screenshot_b64:
                     content.append({
                         "type": "image",
                         "source": {"type": "base64", "media_type": "image/png", "data": screenshot_b64},
                     })
-
-                tool_results.append({
+                blocks_by_id[tool_use.id] = {
                     "type": "tool_result",
                     "tool_use_id": tool_use.id,
                     "content": content,
-                })
+                }
 
+            # Reassemble in the order Claude issued the calls.
+            tool_results = [blocks_by_id[tu.id] for tu in tool_uses]
             claude_messages.append({"role": "user", "content": tool_results})
 
         # Ran out of iterations without finishing. Instead of a generic message,

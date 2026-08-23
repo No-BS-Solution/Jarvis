@@ -11,10 +11,12 @@ import { api } from '../../api';
  * clicks Approve or Deny.
  */
 export default function ApprovalModal() {
-  const pending = useAppStore((s) => s.pendingApproval);
+  const queue = useAppStore((s) => s.approvalQueue);
   const clear = useAppStore((s) => s.clearApproval);
   const [busy, setBusy] = useState(false);
 
+  const pending = queue[0] || null;
+  const waiting = queue.length - 1;
   if (!pending) return null;
 
   const respond = async (approved) => {
@@ -34,6 +36,12 @@ export default function ApprovalModal() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
         <span style={{ color: 'var(--accent)', display: 'flex' }}><Warning size={20} /></span>
         <span style={{ fontSize: 16, fontWeight: 600 }}>Approval needed</span>
+        {waiting > 0 && (
+          <span style={{
+            marginLeft: 'auto', fontSize: 11, fontWeight: 700, padding: '2px 8px',
+            borderRadius: 999, background: 'var(--accent-dim)', color: 'var(--accent)',
+          }}>+{waiting} waiting</span>
+        )}
       </div>
       <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 14 }}>
         Your apprentice wants to do something it can't undo. It won't proceed without your OK.

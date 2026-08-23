@@ -4,8 +4,8 @@ import { useWorkers } from './hooks/useWorkers';
 import { useApprentice } from './hooks/useApprentice';
 import { useDashboardSocket } from './hooks/useDashboardSocket';
 import IconRail from './components/os/IconRail';
-import SkillsRail from './components/os/SkillsRail';
 import SkillStage from './components/os/SkillStage';
+import MeetingCapture from './components/os/MeetingCapture';
 import ChatDock from './components/os/ChatDock';
 import TeachingOverlay from './components/workflows/TeachingOverlay';
 import AmbiguityModal from './components/monitoring/AmbiguityModal';
@@ -21,11 +21,10 @@ export default function App() {
 
   const teachingActive = useAppStore((s) => s.teachingActive);
   const selectedWorkerId = useAppStore((s) => s.selectedWorkerId);
-  const selectedSkillId = useAppStore((s) => s.selectedSkillId);
   const selectWorker = useAppStore((s) => s.selectWorker);
-  const worker = useAppStore((s) => s.workers.find((w) => w.id === s.selectedWorkerId) || s.workers[0] || null);
   const toast = useAppStore((s) => s.toast);
   const setToast = useAppStore((s) => s.setToast);
+  const agentControlling = useAppStore((s) => s.agentControlling);
 
   useEffect(() => {
     if (!toast) return;
@@ -45,8 +44,6 @@ export default function App() {
       />
     );
   }
-
-  const runningSkillId = worker?.status === 'running' ? selectedSkillId : null;
 
   return (
     <div style={{
@@ -70,11 +67,12 @@ export default function App() {
         opacity: teachingActive ? 0.6 : 1, transition: 'opacity var(--duration-ui) var(--ease-ui)',
       }}>
         <IconRail />
-        <SkillsRail runningSkillId={runningSkillId} />
         <SkillStage />
       </div>
 
       <ChatDock />
+
+      <MeetingCapture />
 
       {/* help */}
       <button title="Help" style={{
@@ -82,6 +80,21 @@ export default function App() {
         border: '1px solid var(--glass-border)', background: 'var(--glass-strong)',
         color: 'var(--ink-2)', cursor: 'pointer', fontSize: 14, boxShadow: 'var(--glass-shadow)',
       }}>?</button>
+
+      {agentControlling && (
+        <div style={{
+          position: 'fixed', left: '50%', bottom: 90, transform: 'translateX(-50%)', zIndex: 1900,
+          display: 'flex', alignItems: 'center', gap: 10, padding: '10px 18px',
+          background: 'var(--glass-strong)', border: '1px solid var(--glass-border)',
+          borderRadius: 999, boxShadow: 'var(--glass-shadow)', backdropFilter: 'blur(24px)',
+          fontSize: 13, fontWeight: 600, color: 'var(--ink)', animation: 'toastIn 260ms var(--ease-ui)',
+        }}>
+          <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--run)',
+            animation: 'runPulse 1.4s ease-in-out infinite' }} />
+          JARVIS is working on your desktop{agentControlling.label ? ` · ${agentControlling.label}` : ''}…
+          <span style={{ color: 'var(--ink-3)', fontWeight: 500 }}>— you'll be brought back when it's done</span>
+        </div>
+      )}
 
       {toast && (
         <div style={{
