@@ -3,9 +3,10 @@ import { api } from '../../api';
 import { useAppStore } from '../../store/appStore';
 
 /**
- * One-tap meeting capture — like the Flow app. Records system/mic audio, then on
+ * One-tap meeting capture — lives in the left icon rail. Records audio, then on
  * stop it's transcribed (Whisper) + summarised (Claude) into a note with action
- * items. Reflects the real backend recording state (survives reloads).
+ * items. Renders as a 40×40 circle to match the other rail icons: a red record
+ * dot when idle, a pulsing stop-square while recording.
  */
 export default function MeetingCapture() {
   const [recording, setRecording] = useState(false);
@@ -14,12 +15,10 @@ export default function MeetingCapture() {
   const setToast = useAppStore((s) => s.setToast);
   const setNotesOpen = useAppStore((s) => s.setNotesOpen);
 
-  // Sync with the backend (in case a capture is already running).
   useEffect(() => {
     api.meetingStatus().then((r) => setRecording(!!r?.recording)).catch(() => {});
   }, []);
 
-  // Tick the elapsed timer while recording.
   useEffect(() => {
     if (!recording) { setElapsed(0); return; }
     const t = setInterval(() => setElapsed((e) => e + 1), 1000);
@@ -32,15 +31,10 @@ export default function MeetingCapture() {
     setBusy(true);
     try {
       const r = await api.startMeeting();
-      if (r && r.ok === false) {
-        setToast({ text: r.error || 'Could not start recording', tone: 'error' });
-      } else {
-        setRecording(true);
-        setToast({ text: 'Recording meeting…', tone: 'ok' });
-      }
-    } catch (e) {
-      setToast({ text: 'Could not start recording', tone: 'error' });
-    } finally { setBusy(false); }
+      if (r && r.ok === false) setToast({ text: r.error || 'Could not start recording', tone: 'error' });
+      else { setRecording(true); setToast({ text: 'Recording meeting…', tone: 'ok' }); }
+    } catch { setToast({ text: 'Could not start recording', tone: 'error' }); }
+    finally { setBusy(false); }
   };
 
   const stop = async () => {
@@ -49,37 +43,36 @@ export default function MeetingCapture() {
     try {
       const r = await api.stopMeeting();
       setRecording(false);
-      const title = r?.meeting?.title || 'Meeting';
-      setToast({ text: `Captured: ${title} ✓`, tone: 'ok' });
-      setNotesOpen(true); // show the freshly saved summary + action items
-    } catch (e) {
-      setRecording(false);
-      setToast({ text: 'Capture failed while processing audio', tone: 'error' });
-    } finally { setBusy(false); }
+      setToast({ text: `Captured: ${r?.meeting?.title || 'Meeting'} ✓`, tone: 'ok' });
+      setNotesOpen(true);
+    } catch { setRecording(false); setToast({ text: 'Capture failed while processing audio', tone: 'error' }); }
+    finally { setBusy(false); }
   };
 
   return (
     <button
       onClick={recording ? stop : start}
       disabled={busy}
-      title={recording ? 'Stop & summarise the meeting' : 'Capture a meeting (Teams/Zoom/in-person)'}
+      title={recording ? `Stop & summarise · ${mmss}` : 'Capture a meeting (Teams/Zoom/in-person)'}
       className="glass-hoverable"
       style={{
-        position: 'fixed', top: 16, right: 16, zIndex: 1500,
-        display: 'flex', alignItems: 'center', gap: 9, height: 38, padding: '0 16px',
-        borderRadius: 999, border: '1px solid var(--glass-border)', cursor: busy ? 'default' : 'pointer',
-        background: recording ? 'rgba(229,72,77,0.14)' : 'var(--glass-strong)',
-        color: recording ? '#e5484d' : 'var(--ink)', fontSize: 13, fontWeight: 700,
-        boxShadow: 'var(--glass-shadow)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)',
-        opacity: busy ? 0.7 : 1,
+        width: 40, height: 40, borderRadius: '50%', border: 'none', lineHeight: 0,
+        cursor: busy ? 'default' : 'pointer', color: '#fff',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        background: recording ? '#e5484d' : 'transparent',
+        boxShadow: recording ? '0 0 0 2px rgba(229,72,77,0.55)' : 'none',
+        opacity: busy ? 0.6 : 1,
+        animation: recording ? 'runPulse 1.4s ease-in-out infinite' : 'none',
       }}
     >
-      <span style={{
-        width: 11, height: 11, borderRadius: recording ? 2 : '50%',
-        background: '#e5484d',
-        animation: recording ? 'runPulse 1.3s ease-in-out infinite' : 'none',
-      }} />
-      {busy ? 'Working…' : recording ? `Stop · ${mmss}` : 'Capture meeting'}
+      {recording ? (
+        <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" /></svg>
+      ) : (
+        // mic icon
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0" /><line x1="12" y1="18" x2="12" y2="21" />
+        </svg>
+      )}
     </button>
   );
 }

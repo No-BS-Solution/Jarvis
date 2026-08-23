@@ -792,6 +792,40 @@ async def _request_approval(action: str, detail: str) -> bool:
     return approved
 
 
+def _trim_old_images(messages: list[dict]) -> None:
+    """Replace all but the most recent screenshot with a placeholder.
+
+    Claude bills images by pixel area, and every iteration otherwise resends the
+    whole history of screenshots. Keeping only the latest keeps token use flat so
+    the action budget can be generous without cost blowing up.
+    """
+    last_img_idx = -1
+    for i, m in enumerate(messages):
+        content = m.get("content")
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    if any(isinstance(x, dict) and x.get("type") == "image"
+                           for x in block.get("content", [])):
+                        last_img_idx = i
+
+    for i, m in enumerate(messages):
+        if i == last_img_idx:
+            continue
+        content = m.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                new_content = []
+                for x in block.get("content", []):
+                    if isinstance(x, dict) and x.get("type") == "image":
+                        new_content.append({"type": "text", "text": "[earlier screenshot omitted to save tokens]"})
+                    else:
+                        new_content.append(x)
+                block["content"] = new_content
+
+
 async def _execute_tool(name: str, input_data: dict) -> str | dict:
     """Dispatch a tool call. Returns str or dict with screenshot_b64."""
     global _last_screenshot_time
@@ -1048,7 +1082,7 @@ class ClaudeBrain:
         _browser_step_callback = on_browser_step
 
         claude_messages = _convert_messages(messages)
-        max_iterations = 22  # GUI tasks need more screenshot→click cycles
+        max_iterations = 40  # GUI tasks need many screenshot→click→type cycles
         full_text = ""
 
         # Pull in any lessons relevant to what the user just asked (learned from
@@ -1083,6 +1117,11 @@ class ClaudeBrain:
         for _ in range(max_iterations):
             text_parts: list[str] = []
             tool_uses: list[Any] = []
+
+            # Keep only the most recent screenshot in history — Claude bills images
+            # by area, so without this a long GUI task resends every screenshot each
+            # turn and cost explodes. This is what makes a larger action budget safe.
+            _trim_old_images(claude_messages)
 
             # Stream tokens so the UI types the answer out cinematically.
             try:

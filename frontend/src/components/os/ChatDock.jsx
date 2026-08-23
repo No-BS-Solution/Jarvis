@@ -32,10 +32,10 @@ export default function ChatDock() {
 
   return (
     <>
-      {/* center conversation panel */}
-      {chatActive && (
+      {/* main conversation window — always visible now that it's the primary surface */}
+      {(
         <div style={{
-          position: 'fixed', left: 360, right: 16, top: 16, bottom: 96, zIndex: 40,
+          position: 'fixed', left: 88, right: 16, top: 48, bottom: 96, zIndex: 40,
           display: 'flex', flexDirection: 'column',
           background: 'rgba(255,255,255,0.82)', border: '1px solid var(--glass-border)',
           borderRadius: 'var(--radius-glass)', boxShadow: 'var(--glass-shadow)',
@@ -45,11 +45,6 @@ export default function ChatDock() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 20px', borderBottom: '1px solid var(--glass-border)' }}>
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--ok)' }} />
             <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>Apprentice</span>
-            <span style={{ flex: 1 }} />
-            <button onClick={() => setChatActive(false)} title="Back to skill" className="glass-hoverable" style={{
-              width: 30, height: 30, borderRadius: 9, border: '1px solid var(--glass-border)',
-              background: 'var(--glass-strong)', color: 'var(--ink-2)', cursor: 'pointer', fontSize: 15,
-            }}>✕</button>
           </div>
 
           <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>

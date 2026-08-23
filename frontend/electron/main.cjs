@@ -84,6 +84,14 @@ ipcMain.on('jarvis:step-aside', () => {
   try { mainWindow.minimize(); } catch (e) { /* noop */ }
 });
 
+// Window controls for the frameless window (title bar has none of its own).
+ipcMain.on('jarvis:minimize', () => { try { mainWindow?.minimize(); } catch (e) { /* noop */ } });
+ipcMain.on('jarvis:maximize', () => {
+  if (!mainWindow) return;
+  try { mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize(); } catch (e) { /* noop */ }
+});
+ipcMain.on('jarvis:close', () => { try { mainWindow?.close(); } catch (e) { /* noop */ } });
+
 // Renderer asks to alert the user (e.g. JARVIS hit a wall and needs help while
 // you're in another app/browser). Show a native OS toast AND bring the window to
 // the front. Windows may block the focus-steal, but the toast always appears —

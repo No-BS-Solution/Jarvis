@@ -110,7 +110,7 @@ class Worker:
         self.client = anthropic.AsyncAnthropic(api_key=cfg.ANTHROPIC_API_KEY)
         self.model = cfg.CLAUDE_MODEL
         self.tools = WORKER_TOOLS
-        self.max_iterations = 12  # cap runaway loops (cheaper failures)
+        self.max_iterations = 20  # cap runaway loops; GUI steps need several cycles each
         self._current_run_id: Optional[str] = None
 
     # ── Introspection ────────────────────────────────────────

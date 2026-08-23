@@ -4,8 +4,7 @@ import { useWorkers } from './hooks/useWorkers';
 import { useApprentice } from './hooks/useApprentice';
 import { useDashboardSocket } from './hooks/useDashboardSocket';
 import IconRail from './components/os/IconRail';
-import SkillStage from './components/os/SkillStage';
-import MeetingCapture from './components/os/MeetingCapture';
+import TopBar from './components/os/TopBar';
 import ChatDock from './components/os/ChatDock';
 import TeachingOverlay from './components/workflows/TeachingOverlay';
 import AmbiguityModal from './components/monitoring/AmbiguityModal';
@@ -62,17 +61,17 @@ export default function App() {
         </defs>
       </svg>
 
+      {/* draggable window title bar (frameless) */}
+      <TopBar />
+
       <div style={{
-        display: 'flex', gap: 14, padding: '14px 16px 0', height: 'calc(100vh - 90px)',
+        display: 'flex', gap: 14, padding: '48px 16px 0', height: 'calc(100vh - 90px)',
         opacity: teachingActive ? 0.6 : 1, transition: 'opacity var(--duration-ui) var(--ease-ui)',
       }}>
         <IconRail />
-        <SkillStage />
       </div>
 
       <ChatDock />
-
-      <MeetingCapture />
 
       {/* help */}
       <button title="Help" style={{

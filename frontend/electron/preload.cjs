@@ -14,4 +14,8 @@ contextBridge.exposeInMainWorld('jarvis', {
   // Step the window aside (minimize) while the agent drives the real desktop,
   // so the user watches the actual app instead of a mirror inside JARVIS.
   stepAside: () => ipcRenderer.send('jarvis:step-aside'),
+  // Window controls (frameless window has no native title bar).
+  minimize: () => ipcRenderer.send('jarvis:minimize'),
+  toggleMaximize: () => ipcRenderer.send('jarvis:maximize'),
+  closeWindow: () => ipcRenderer.send('jarvis:close'),
 });

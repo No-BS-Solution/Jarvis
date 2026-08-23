@@ -2,14 +2,16 @@ import React from 'react';
 import { useAppStore } from '../../store/appStore';
 import { api } from '../../api';
 import { Bolt, Doc, Gear } from '../shared/Icons';
+import MeetingCapture from './MeetingCapture';
 
 /**
  * Left vertical icon rail with a gooey (metaball) effect: a filtered layer of
  * colored blobs merges liquid-style behind a crisp layer of clickable icons.
- * Wires only existing surfaces (Notes, Settings) — no new features.
+ * The meeting-capture (record) control lives here too as a red icon.
  */
 const ITEMS = [
   { key: 'brand', color: '#f5a623', ring: true, glyph: <Bolt size={18} />, title: 'Apprentice' },
+  { key: 'meeting', color: '#e5484d', title: 'Capture meeting' },   // rendered specially (stateful)
   { key: 'notes', color: '#2f6bff', glyph: <Doc size={17} />, title: 'Notes' },
   { key: 'settings', color: '#a259ff', glyph: <Gear size={17} />, title: 'Settings' },
   { key: 'skills', color: '#17b6a6', glyph: <Brackets />, title: 'Teach new skill' },
@@ -55,16 +57,23 @@ export default function IconRail() {
         alignItems: 'center', gap: 14, paddingTop: 20,
       }}>
         {ITEMS.map((it) => (
-          <button key={it.key} onClick={() => onClick(it.key)} title={it.title}
-            className="glass-hoverable"
-            style={{
-              width: 40, height: 40, borderRadius: '50%', border: 'none', cursor: 'pointer',
-              background: 'transparent', color: '#fff',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              boxShadow: it.ring ? '0 0 0 2px rgba(255,255,255,0.7)' : 'none',
-            }}>
-            {it.glyph}
-          </button>
+          it.key === 'meeting' ? (
+            <MeetingCapture key={it.key} />
+          ) : (
+            <button key={it.key} onClick={() => onClick(it.key)} title={it.title}
+              className="glass-hoverable"
+              style={{
+                width: 40, height: 40, borderRadius: '50%', border: 'none', cursor: 'pointer',
+                background: 'transparent', color: '#fff', lineHeight: 0,
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                boxShadow: it.ring ? '0 0 0 2px rgba(255,255,255,0.7)' : 'none',
+              }}>
+              {/* wrap glyph so the SVG vector is perfectly centered in the circle */}
+              <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 0 }}>
+                {it.glyph}
+              </span>
+            </button>
+          )
         ))}
       </div>
     </div>
