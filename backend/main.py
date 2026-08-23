@@ -694,21 +694,25 @@ async def _process_query(ws: WebSocket, user_text: str):
 
 # ── Helpers ───────────────────────────────────────────────────
 def _friendly_error(e: Exception) -> str:
-    """Convert exceptions to clean UI-displayable messages."""
+    """Convert exceptions to clean UI-displayable messages (Claude/Anthropic)."""
     msg = str(e)
-    if "api_key" in msg.lower() or "api key" in msg.lower() or "invalid" in msg.lower():
-        return "Gemini API key is invalid. Check GEMINI_API_KEY in your .env file."
-    if "rate_limit" in msg.lower() or "resource_exhausted" in msg.lower() or "429" in msg:
-        return "Rate limited by Gemini. Wait a moment and try again."
-    if "overloaded" in msg.lower() or "503" in msg:
-        return "Gemini is overloaded right now. Try again in a few seconds."
-    if "quota" in msg.lower() or "billing" in msg.lower():
-        return "Gemini quota exceeded. Check your Google Cloud billing."
-    if "connection" in msg.lower() or "timeout" in msg.lower():
-        return "Could not reach Gemini API. Check your internet connection."
-    # Fallback: truncate the raw message
-    if len(msg) > 150:
-        return msg[:150] + "…"
+    low = msg.lower()
+    # Order matters — check the most specific messages first.
+    if "usage limit" in low or "usage limits" in low:
+        return ("Anthropic usage limit reached for your account. Raise your spend limit in the "
+                "Anthropic Console (Settings → Limits / Billing), or wait for the reset window.")
+    if "credit balance" in low or "insufficient" in low:
+        return "Anthropic credit balance is too low — add credits in the Anthropic Console (Billing)."
+    if "authentication" in low or "x-api-key" in low or "401" in low or "invalid x-api-key" in low:
+        return "Anthropic API key is invalid or missing. Set ANTHROPIC_API_KEY and restart JARVIS."
+    if "rate_limit" in low or "429" in low:
+        return "Rate limited by Anthropic. Wait a few seconds and try again."
+    if "overloaded" in low or "529" in low or "503" in low:
+        return "Anthropic is overloaded right now. Try again in a few seconds."
+    if "connection" in low or "timeout" in low:
+        return "Could not reach the Anthropic API. Check your internet connection."
+    if len(msg) > 200:
+        return msg[:200] + "…"
     return msg
 
 

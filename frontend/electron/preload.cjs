@@ -1,10 +1,16 @@
 /**
  * JARVIS — Electron Preload (CommonJS)
  */
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, clipboard } = require('electron');
 
 contextBridge.exposeInMainWorld('jarvis', {
   platform: process.platform,
+  // Clipboard read/write (reliable in Electron even in a frameless window).
+  readClipboard: () => clipboard.readText(),
+  writeClipboard: (text) => clipboard.writeText(String(text ?? '')),
+  // Paste: main reads the clipboard and inserts it as typed text, so React
+  // controlled inputs update. Called on Ctrl/Cmd+V from the renderer.
+  paste: () => ipcRenderer.send('jarvis:paste'),
   // Bring the JARVIS window back to the foreground (used after the agent
   // leaves JARVIS to work in the browser / another app and then finishes).
   focusWindow: () => ipcRenderer.send('jarvis:focus'),

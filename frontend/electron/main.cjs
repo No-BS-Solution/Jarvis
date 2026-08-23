@@ -5,9 +5,59 @@
  * backend when packaged. CommonJS (.cjs) so `require` works under "type":"module".
  */
 
-const { app, BrowserWindow, globalShortcut, ipcMain, Notification } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, Notification, Menu, clipboard } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
+
+// A frameless window with no application menu loses the default clipboard
+// keyboard accelerators (Ctrl/Cmd + C/V/X/A). Registering an Edit menu brings
+// them back (the bar stays hidden on a frameless window — only the shortcuts
+// register). viewMenu keeps reload/devtools handy in dev.
+function installAppMenu() {
+  // Register clipboard accelerators EXCEPT paste — paste (Ctrl/Cmd+V) is left to
+  // the renderer so it can update React controlled inputs (a menu paste role
+  // doesn't). viewMenu keeps reload/devtools handy in dev.
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+        { role: 'cut' }, { role: 'copy' }, { role: 'selectAll' },
+      ],
+    },
+    { role: 'viewMenu' },
+  ]));
+}
+
+// Paste by inserting the clipboard text as if typed — fires the input events a
+// React controlled input needs (webContents.paste() does not update React state).
+function pasteInto(webContents) {
+  try {
+    const text = clipboard.readText();
+    console.log(`[jarvis] paste requested, ${text ? text.length : 0} chars`);
+    if (text) webContents.insertText(text);
+  } catch (e) {
+    console.error('[jarvis] paste failed', e);
+  }
+}
+
+// Right-click cut/copy/paste/select-all in editable fields (Electron has none by default).
+function installContextMenu(win) {
+  win.webContents.on('context-menu', (_e, params) => {
+    const { editFlags, isEditable, selectionText } = params;
+    if (!isEditable && !selectionText) return;
+    const items = [
+      { role: 'cut', enabled: !!editFlags.canCut },
+      { role: 'copy', enabled: !!editFlags.canCopy },
+      // insertText types the clipboard in as if from the keyboard, so React
+      // controlled inputs update (unlike the paste role / webContents.paste()).
+      { label: 'Paste', enabled: isEditable, click: () => pasteInto(win.webContents) },
+      { type: 'separator' },
+      { role: 'selectAll' },
+    ];
+    Menu.buildFromTemplate(items).popup({ window: win });
+  });
+}
 
 const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production';
 const VITE_URL = 'http://localhost:5173';
@@ -59,6 +109,9 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
 
+  installAppMenu();          // clipboard keyboard shortcuts
+  installContextMenu(mainWindow);  // right-click cut/copy/paste
+
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
@@ -91,6 +144,9 @@ ipcMain.on('jarvis:maximize', () => {
   try { mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize(); } catch (e) { /* noop */ }
 });
 ipcMain.on('jarvis:close', () => { try { mainWindow?.close(); } catch (e) { /* noop */ } });
+
+// Renderer (Ctrl/Cmd+V) asks to paste into the focused editable element.
+ipcMain.on('jarvis:paste', (e) => pasteInto(e.sender));
 
 // Renderer asks to alert the user (e.g. JARVIS hit a wall and needs help while
 // you're in another app/browser). Show a native OS toast AND bring the window to
