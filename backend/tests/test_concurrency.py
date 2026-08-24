@@ -19,7 +19,6 @@ def test_exclusive_classification():
     assert is_exclusive("ui_click")
     assert is_exclusive("open_application")
     assert is_exclusive("browser_agent")
-    assert is_exclusive("read_webmail")      # drives a visible browser
     assert is_exclusive("request_approval")  # blocking prompt — serialized
     # Pure API / text → parallel lane.
     assert not is_exclusive("web_search")

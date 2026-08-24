@@ -168,7 +168,7 @@ class TelegramClient:
         text = (
             f"📊 **JARVIS Status**\n\n"
             f"💻 Host: {platform.node()}\n"
-            f"🧠 Model: {cfg.GEMINI_MODEL}\n"
+            f"🧠 Model: {cfg.CLAUDE_MODEL}\n"
             f"🎤 Whisper: {cfg.WHISPER_MODEL}\n"
             f"📈 CPU: {cpu}%\n"
             f"🧮 RAM: {mem.percent}% ({mem.used // (1024**3)}GB / {mem.total // (1024**3)}GB)\n"

@@ -60,6 +60,9 @@ class WorkflowRun(SQLModel, table=True):
     current_step_index: int = 0
     error_message: Optional[str] = None
     log: str = "[]"  # JSON array of log entries {ts, level, message, step_index}
+    # Resume point: {"step_index": N, "context_lines": [...]} persisted after each
+    # step so a run survives a restart and continues where it left off.
+    checkpoint_state: str = "{}"
 
 
 class Meeting(SQLModel, table=True):

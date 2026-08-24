@@ -268,6 +268,16 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning(f"MCP startup skipped: {e}")
 
+    # Resume any runs interrupted by a crash/restart (checkpointed). Auto-resume is
+    # opt-in (JARVIS_AUTO_RESUME=1) since it may re-drive desktop actions.
+    try:
+        import os as _os
+        resumable = registry.resume_interrupted(auto=_os.getenv("JARVIS_AUTO_RESUME") == "1")
+        if resumable:
+            log.info(f"↩ {len(resumable)} interrupted run(s) marked resumable")
+    except Exception as e:
+        log.warning(f"Resume scan skipped: {e}")
+
     scheduler = WorkerScheduler(registry)
     scheduler.load_all()
     scheduler.start()

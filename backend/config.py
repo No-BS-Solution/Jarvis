@@ -64,7 +64,10 @@ class Config:
     WHISPER_MODEL: str = os.getenv("WHISPER_MODEL", "small")
 
     # ── Claude ────────────────────────────────────────────────
-    CLAUDE_MODEL: str = "claude-haiku-4-5-20251001"
+    # Sonnet 4.6 (env-overridable): far more reliable at tool use / following
+    # routing rules than Haiku for agentic desktop+browser tasks. Set
+    # CLAUDE_MODEL in .env to override (e.g. claude-haiku-4-5-20251001 for cheap).
+    CLAUDE_MODEL: str = os.getenv("CLAUDE_MODEL", "claude-sonnet-4-6")
     CLAUDE_MAX_TOKENS: int = 4096
 
     # ── Gemini ────────────────────────────────────────────────

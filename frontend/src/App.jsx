@@ -5,6 +5,7 @@ import { useApprentice } from './hooks/useApprentice';
 import { useDashboardSocket } from './hooks/useDashboardSocket';
 import IconRail from './components/os/IconRail';
 import TopBar from './components/os/TopBar';
+import WorkflowProposal from './components/os/WorkflowProposal';
 import ChatDock from './components/os/ChatDock';
 import TeachingOverlay from './components/workflows/TeachingOverlay';
 import AmbiguityModal from './components/monitoring/AmbiguityModal';
@@ -112,6 +113,7 @@ export default function App() {
       <TeachingOverlay onSaved={() => refresh()} />
       <AmbiguityModal />
       <ApprovalModal />
+      <WorkflowProposal />
       <NotesPanel />
       <SettingsPanel />
     </div>
