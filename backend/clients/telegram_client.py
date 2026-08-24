@@ -242,7 +242,7 @@ class TelegramClient:
                 await bc("thinking", {"query": user_text})
 
             full_response = ""
-            async for event in self.brain.chat(self.memory.get_messages()):
+            async for event in self.brain.chat(self.memory.get_messages(), source="telegram"):
                 if event["type"] == "tool_call":
                     try:
                         await status_msg.edit_text(f"⏳ Using {event['tool']}...")
@@ -282,6 +282,12 @@ class TelegramClient:
                     full_response += event["text"]
                     if bc:
                         await bc("response_text", {"chunk": event["text"]})
+                elif event["type"] == "usage":
+                    if bc:
+                        await bc("usage", {
+                            "model": event.get("model"), "input": event.get("input", 0),
+                            "output": event.get("output", 0), "cost_usd": event.get("cost_usd", 0),
+                        })
                 elif event["type"] == "text_done":
                     full_response = event["text"]
 

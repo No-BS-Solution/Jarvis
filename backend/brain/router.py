@@ -47,6 +47,55 @@ def pick(hint: str = "agentic") -> str:
     return _TIERS.get(h, cfg.CLAUDE_MODEL)
 
 
+CHEAP = HAIKU               # everyday chat / simple Q&A / Telegram / background
+SMART = None                # resolved lazily to the configured default (Sonnet)
+
+# Signals that a request is "agentic" (needs the stronger model): desktop control,
+# research, email, multi-step. Everything else stays on the cheap model.
+_AGENTIC_HINTS = (
+    "research", "find ", "compare", "price", "buy", "cheap", "shop", "where to",
+    "open ", "click", "type ", "figma", "teams", "outlook", "gmail", "email",
+    "inbox", "screenshot", "book ", "fill ", "workflow", "calendar", "meeting",
+    "desktop", "install", "download", "navigate", "look at", "check my",
+    "summari", "organi", "schedule", "reply", "send ", "draft",
+)
+
+
+def looks_agentic(text: str) -> bool:
+    t = (text or "").lower()
+    if len(t) > 240:
+        return True
+    return any(h in t for h in _AGENTIC_HINTS)
+
+
+def choose(text: str, source: str = "desktop") -> str:
+    """Pick a model for a user turn — cheap by default, strong only when needed.
+
+    Telegram + background stay cheap; the desktop app escalates to the strong
+    model for agentic requests. Env override: CLAUDE_MODEL forces the strong tier;
+    JARVIS_FORCE_CHEAP=1 keeps everything on Haiku.
+    """
+    import os
+    if os.getenv("JARVIS_FORCE_CHEAP") == "1":
+        return CHEAP
+    if source in ("telegram", "background", "worker"):
+        return CHEAP
+    return cfg.CLAUDE_MODEL if looks_agentic(text) else CHEAP
+
+
+# Approx Claude pricing (USD per 1M tokens): (input, output).
+PRICING = {
+    OPUS: (15.0, 75.0),
+    SONNET: (3.0, 15.0),
+    HAIKU: (0.80, 4.0),
+}
+
+
+def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
+    pin, pout = PRICING.get(model, PRICING[SONNET])
+    return round(input_tokens / 1e6 * pin + output_tokens / 1e6 * pout, 4)
+
+
 def fallback_chain(hint: str = "agentic") -> list[str]:
     """Preferred model then safe fallbacks (dedup, order-preserving)."""
     chain = [pick(hint), cfg.CLAUDE_MODEL, SONNET, HAIKU]

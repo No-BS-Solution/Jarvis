@@ -36,6 +36,9 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
   // fire the step-aside / native toast once, and only bring back if we left).
   const leftJarvisRef = useRef(false);
 
+  // Latest token/cost usage for the in-flight turn (attached to the reply).
+  const usageRef = useRef(null);
+
   const setAgentControlling = useAppStore((s) => s.setAgentControlling);
 
   // TTS audio callback — set by App.jsx
@@ -200,6 +203,10 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
         setResponse(prev => prev + (data.chunk || ''));
         break;
 
+      case 'usage':
+        usageRef.current = data;
+        break;
+
       case 'response_done': {
         const leftJarvis = leftJarvisRef.current;
         if (data.text) {
@@ -209,8 +216,10 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
             text: data.text,
             ts: Date.now(),
             tools: pendingToolsRef.current.slice(),
+            usage: usageRef.current,
           }]);
         }
+        usageRef.current = null;
         // The turn is over — stop treating the desktop as "controlled" and bring
         // JARVIS back to the front so you see the result. Native toast only when
         // it actually left (so plain chat replies don't nag you).

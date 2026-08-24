@@ -76,6 +76,7 @@ class MsgType(str, Enum):
     BROWSER_STEP = "browser_step"      # browser agent progress update
     RESPONSE_TEXT = "response_text"    # Claude's text response (streamed chunks)
     RESPONSE_DONE = "response_done"    # full response complete
+    USAGE = "usage"                    # per-reply token + estimated cost
     SPEAKING = "speaking"              # TTS audio playing
     TTS_AUDIO = "tts_audio"           # audio chunk (base64)
     TTS_DONE = "tts_done"             # TTS finished
@@ -667,6 +668,14 @@ async def _process_query(ws: WebSocket, user_text: str):
                 chunk = event["text"]
                 full_response += chunk
                 await manager.send(ws, MsgType.RESPONSE_TEXT, {"chunk": chunk})
+
+            elif event["type"] == "usage":
+                await manager.send(ws, MsgType.USAGE, {
+                    "model": event.get("model"), "input": event.get("input", 0),
+                    "output": event.get("output", 0), "cost_usd": event.get("cost_usd", 0),
+                })
+                log.info(f"💰 {event.get('model')}: {event.get('input',0)}+{event.get('output',0)} tok "
+                         f"≈ ${event.get('cost_usd',0):.4f}")
 
             elif event["type"] == "text_done":
                 full_response = event["text"]

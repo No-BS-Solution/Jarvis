@@ -1126,16 +1126,17 @@ class ClaudeBrain:
     def _build_system_prompt(self):
         return _build_system_prompt()
 
-    async def chat(self, messages: list[dict], on_browser_step=None) -> AsyncGenerator[dict, None]:
+    async def chat(self, messages: list[dict], on_browser_step=None, source: str = "desktop") -> AsyncGenerator[dict, None]:
         """
         Send messages to Claude and yield events.
 
-        Yields:
-            {"type": "tool_call",   "tool": str, "input": dict}
-            {"type": "tool_result", "tool": str, "result": Any, "screenshot_b64": str|None}
-            {"type": "text_delta",  "text": str}
-            {"type": "text_done",   "text": str}
+        `source` drives cost control: 'telegram'/'worker'/'background' stay on the
+        cheap model; 'desktop' escalates to the strong model only for agentic
+        requests.
+
+        Yields tool_call / tool_result / text_delta / text_done / usage events.
         """
+        import os
         global _browser_step_callback
         _browser_step_callback = on_browser_step
 
@@ -1143,12 +1144,24 @@ class ClaudeBrain:
         max_iterations = 40  # GUI tasks need many screenshot→click→type cycles
         full_text = ""
 
+        # ── Cost controls ──
+        last_user = next((m.get("content") for m in reversed(claude_messages)
+                          if m.get("role") == "user" and isinstance(m.get("content"), str)), "") or ""
+        model = router.choose(last_user, source)   # cheap by default, strong only when needed
+        turn_tokens = {"in": 0, "out": 0}
+        MAX_TURN_TOKENS = int(os.getenv("JARVIS_TURN_TOKEN_CAP", "150000"))
+        MAX_SHOTS = int(os.getenv("JARVIS_MAX_SCREENSHOTS", "8"))
+        screenshot_count = 0
+
+        def _usage_event():
+            return {"type": "usage", "model": model,
+                    "input": turn_tokens["in"], "output": turn_tokens["out"],
+                    "cost_usd": router.estimate_cost(model, turn_tokens["in"], turn_tokens["out"])}
+
         # Pull in any lessons relevant to what the user just asked (learned from
         # earlier stuck moments / Shadow Mode). Only a few pertinent ones are added.
         system_for_call = self.system_prompt
         try:
-            last_user = next((m["content"] for m in reversed(claude_messages)
-                              if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
             if last_user:
                 from playbook import relevant_block
                 block = relevant_block(last_user, username=cfg.USERNAME)
@@ -1176,6 +1189,11 @@ class ClaudeBrain:
         halt_reason = ""
 
         for _ in range(max_iterations):
+            # Per-run token budget — stop before another expensive call.
+            if turn_tokens["in"] + turn_tokens["out"] > MAX_TURN_TOKENS:
+                halt_reason = f"token budget reached (~{turn_tokens['in'] + turn_tokens['out']} tokens)"
+                break
+
             text_parts: list[str] = []
             tool_uses: list[Any] = []
 
@@ -1187,7 +1205,7 @@ class ClaudeBrain:
             # Stream tokens so the UI types the answer out cinematically.
             try:
                 async with self.client.messages.stream(
-                    model=self.model,
+                    model=model,
                     max_tokens=cfg.CLAUDE_MAX_TOKENS,
                     system=system_for_call,
                     tools=active_tools,
@@ -1200,13 +1218,20 @@ class ClaudeBrain:
             except Exception:
                 # Fallback to non-streaming if streaming isn't available.
                 response = await self.client.messages.create(
-                    model=self.model, max_tokens=cfg.CLAUDE_MAX_TOKENS,
+                    model=model, max_tokens=cfg.CLAUDE_MAX_TOKENS,
                     system=system_for_call, tools=active_tools, messages=claude_messages,
                 )
                 for block in response.content:
                     if block.type == "text":
                         text_parts.append(block.text)
                         yield {"type": "text_delta", "text": block.text}
+
+            # Account tokens for the budget + cost display.
+            try:
+                turn_tokens["in"] += response.usage.input_tokens
+                turn_tokens["out"] += response.usage.output_tokens
+            except Exception:
+                pass
 
             for block in response.content:
                 if block.type == "tool_use":
@@ -1215,6 +1240,7 @@ class ClaudeBrain:
             full_text = "".join(text_parts)
 
             if response.stop_reason == "end_turn" or not tool_uses:
+                yield _usage_event()
                 yield {"type": "text_done", "text": full_text}
                 return
 
@@ -1233,6 +1259,13 @@ class ClaudeBrain:
                 yield {"type": "tool_call", "tool": tool_use.name, "input": tool_use.input}
 
             async def _run(tu):
+                nonlocal screenshot_count
+                # Screenshot budget — vision tokens are the priciest. Cap per turn.
+                if tu.name in ("get_screen_state", "take_screenshot"):
+                    if screenshot_count >= MAX_SHOTS:
+                        return tu, ("📷 Screenshot budget reached for this task. Rely on what you've already "
+                                    "seen, use text tools (ui_inspect / read_file / web_search), or hand back to the user.")
+                    screenshot_count += 1
                 res = await run_tool(tu.name, lambda: _execute_tool(tu.name, tu.input))
                 return tu, res
 
@@ -1301,10 +1334,16 @@ class ClaudeBrain:
             resp = await self.client.messages.create(
                 model=router.pick("summarize"), max_tokens=600, system=system_for_call, messages=claude_messages,
             )
+            try:
+                turn_tokens["in"] += resp.usage.input_tokens
+                turn_tokens["out"] += resp.usage.output_tokens
+            except Exception:
+                pass
             handoff = "".join(b.text for b in resp.content if b.type == "text").strip()
         except Exception:
             handoff = ""
 
+        yield _usage_event()
         yield {"type": "text_done", "text": handoff or full_text or (
             "I couldn't finish this and got stuck partway. Tell me the exact step I missed, "
             "or do it once while I watch in Shadow Mode and I'll take over next time.")}
