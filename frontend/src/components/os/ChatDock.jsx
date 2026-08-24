@@ -68,7 +68,7 @@ export default function ChatDock() {
             {messages.map((m, i) => (
               <React.Fragment key={i}>
                 {m.role === 'jarvis' && m.tools?.length > 0 && <ActivityTrace tools={m.tools} />}
-                <Bubble role={m.role === 'jarvis' ? 'assistant' : 'user'} text={m.text} />
+                <Bubble role={m.role === 'jarvis' ? 'assistant' : 'user'} text={m.text} usage={m.usage} />
               </React.Fragment>
             ))}
             {busy && toolCalls.length > 0 && (
@@ -132,10 +132,19 @@ export default function ChatDock() {
   );
 }
 
-function Bubble({ role, text, streaming }) {
+function fmtK(n) { return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`; }
+function shortModel(m) {
+  if (!m) return '';
+  if (m.includes('opus')) return 'opus';
+  if (m.includes('sonnet')) return 'sonnet';
+  if (m.includes('haiku')) return 'haiku';
+  return m;
+}
+
+function Bubble({ role, text, streaming, usage }) {
   const isUser = role === 'user';
   return (
-    <div style={{ display: 'flex', justifyContent: isUser ? 'flex-end' : 'flex-start' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: isUser ? 'flex-end' : 'flex-start' }}>
       <div style={{
         maxWidth: '80%', padding: '10px 15px', fontSize: 14, lineHeight: 1.55,
         wordBreak: 'break-word', borderRadius: 14,
@@ -153,6 +162,11 @@ function Bubble({ role, text, streaming }) {
           </div>
         )}
       </div>
+      {!isUser && usage && (usage.input || usage.output) ? (
+        <div style={{ fontSize: 10.5, color: 'var(--ink-3)', margin: '3px 4px 0' }}>
+          ≈ ${Number(usage.cost_usd || 0).toFixed(4)} · {fmtK(usage.input || 0)}/{fmtK(usage.output || 0)} tok · {shortModel(usage.model)}
+        </div>
+      ) : null}
     </div>
   );
 }
