@@ -2,7 +2,7 @@
 
 import json
 
-import compression as tj
+import tokenjuice as tj
 
 
 def test_small_output_passthrough():

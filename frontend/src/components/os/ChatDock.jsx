@@ -34,6 +34,8 @@ export default function ChatDock() {
     // Browser fallback (non-Electron): let the native paste happen.
   }, []);
 
+  const stop = () => send({ type: 'cancel' });
+
   const submit = () => {
     const t = value.trim();
     if (!t) return;
@@ -70,7 +72,7 @@ export default function ChatDock() {
               </React.Fragment>
             ))}
             {busy && toolCalls.length > 0 && (
-              <ActivityTrace tools={toolCalls} live defaultOpen />
+              <ActivityTrace tools={toolCalls} live />
             )}
             {state === 'responding' && response && <Bubble role="assistant" text={response} streaming />}
             {state === 'thinking' && toolCalls.length === 0 && (
@@ -105,15 +107,25 @@ export default function ChatDock() {
             }}
             style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', fontSize: 15, color: 'var(--ink)' }}
           />
-          <button onClick={submit} disabled={!value.trim()} title="Send" className="glass-hoverable" style={{
-            width: 38, height: 38, borderRadius: '50%', border: 'none', cursor: value.trim() ? 'pointer' : 'default',
-            background: value.trim() ? 'var(--os-accent)' : 'rgba(120,120,130,0.25)', color: '#fff',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" />
-            </svg>
-          </button>
+          {busy ? (
+            <button onClick={stop} title="Stop" className="glass-hoverable" style={{
+              width: 38, height: 38, borderRadius: '50%', border: 'none', cursor: 'pointer',
+              background: '#e5484d', color: '#fff',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" /></svg>
+            </button>
+          ) : (
+            <button onClick={submit} disabled={!value.trim()} title="Send" className="glass-hoverable" style={{
+              width: 38, height: 38, borderRadius: '50%', border: 'none', cursor: value.trim() ? 'pointer' : 'default',
+              background: value.trim() ? 'var(--os-accent)' : 'rgba(120,120,130,0.25)', color: '#fff',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
     </>

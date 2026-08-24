@@ -144,45 +144,56 @@ async def _geocode(location: str) -> Optional[tuple[float, float, str]]:
         return None
 
 
-async def web_search(query: str) -> str:
+async def web_search(query: str, max_results: int = 6) -> str:
     """
-    Quick web search using DuckDuckGo Lite.
-    Returns top 5 results with title, snippet, and URL.
-    Good for quick factual lookups without opening a full browser.
+    Headless web search (NO browser window). Returns top results with title,
+    snippet, and URL. Uses the maintained `ddgs` library (handles DuckDuckGo's
+    anti-scraping / backend rotation); falls back to the DDG-Lite scrape.
     """
+    import asyncio
+
+    results = await asyncio.to_thread(_search_ddgs, query, max_results)
+    if not results:
+        results = await _search_ddg_lite(query)   # fallback
+
+    if not results:
+        return (f"No search results for '{query}'. Try rephrasing, or ask me to answer "
+                f"from my own knowledge (note: it may be out of date).")
+
+    output = f"🔍 Search results for '{query}':\n\n"
+    for i, r in enumerate(results[:max_results], 1):
+        output += f"{i}. {r['title']}\n"
+        if r.get("snippet"):
+            output += f"   {r['snippet']}\n"
+        if r.get("url"):
+            output += f"   🔗 {r['url']}\n"
+        output += "\n"
+    return output
+
+
+def _search_ddgs(query: str, max_results: int) -> list[dict]:
+    """Blocking ddgs search (run in a thread)."""
     try:
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        }
-        
-        async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
-            resp = await client.get(
-                "https://lite.duckduckgo.com/lite/",
-                params={"q": query},
-                headers=headers,
-            )
-            resp.raise_for_status()
-            html = resp.text
-
-        results = _parse_ddg_lite(html)
-        
-        if not results:
-            return f"No search results found for: {query}"
-        
-        output = f"🔍 Search results for '{query}':\n\n"
-        for i, r in enumerate(results[:5], 1):
-            output += f"{i}. {r['title']}\n"
-            if r.get("snippet"):
-                output += f"   {r['snippet']}\n"
-            if r.get("url"):
-                output += f"   🔗 {r['url']}\n"
-            output += "\n"
-        
-        return output
-
+        from ddgs import DDGS
+        rows = DDGS().text(query, max_results=max_results) or []
+        return [{"title": x.get("title", ""), "snippet": x.get("body", ""), "url": x.get("href", "")}
+                for x in rows]
     except Exception as e:
-        log.error(f"Web search failed: {e}")
-        return f"Search failed: {e}"
+        log.warning(f"ddgs search failed: {e}")
+        return []
+
+
+async def _search_ddg_lite(query: str) -> list[dict]:
+    """Fallback: scrape DuckDuckGo Lite HTML."""
+    try:
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                 "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}
+        async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
+            resp = await client.get("https://lite.duckduckgo.com/lite/", params={"q": query}, headers=headers)
+        return _parse_ddg_lite(resp.text)
+    except Exception as e:
+        log.warning(f"ddg-lite fallback failed: {e}")
+        return []
 
 
 def _parse_ddg_lite(html: str) -> list[dict]:

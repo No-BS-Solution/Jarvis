@@ -582,10 +582,18 @@ TOOLS: list[dict] = [
 # background workers use (screen capture, click, type, hotkey, scroll).
 # NOTE: the base list already has a `type_text` tool, so dedupe by name — a
 # duplicate tool name makes the Anthropic API reject the whole request.
+# The "AI browser agent" tools spin up their own browser and wander to random
+# pages to "research" — slow, burns the action budget, and confuses the user.
+# Research/info must go through web_search (headless, fast, returns links). So we
+# do NOT expose these to the chat brain. Real, interactive web work uses the
+# user's own logged-in browser via desktop control instead.
+_EXCLUDE_FROM_CHAT = {"browser_agent", "smart_browser_execute"}
+
+
 def _dedupe_by_name(tools: list[dict]) -> list[dict]:
     seen, out = set(), []
     for t in tools:
-        if t["name"] in seen:
+        if t["name"] in seen or t["name"] in _EXCLUDE_FROM_CHAT:
             continue
         seen.add(t["name"])
         out.append(t)
@@ -673,8 +681,19 @@ def _build_system_prompt() -> str:
         f"SMART TOOL ROUTING — THINK BEFORE USING THE BROWSER:\n"
         f"  1. YOUR OWN KNOWLEDGE (no tool): facts, math, conversions, advice, recipes → just answer.\n"
         f"  2. get_weather: ANY weather/temperature/forecast question. NEVER use browser for weather.\n"
-        f"  3. web_search: quick facts, addresses, opening hours, news, phone numbers.\n"
-        f"  4. browser_agent: interactive tasks (forms, clicking, booking, Gmail, Google Calendar).\n"
+        f"  3. web_search: THE DEFAULT for finding information — quick facts, news, addresses, AND research: "
+        f"product recommendations, prices, 'where to buy', shop/stock lookups, comparisons, reviews. It is "
+        f"headless (no browser window), fast, and returns SOURCE LINKS. For research, issue SEVERAL targeted "
+        f"web_search queries AT ONCE (they run in parallel) — e.g. one per product, and localized queries like "
+        f"'<product> cena Slovenija' or '<product> mimovrste/bigbang'. Then synthesize the answer.\n"
+        f"  🚫 DO NOT open a browser just to READ prices/specs/availability, and NEVER click through retailer "
+        f"sites one-by-one — that is slow and burns your action budget (it's what makes you hit the limit). A few "
+        f"web_search calls get the same info WITH links. Also NEVER open_application a website URL to look "
+        f"something up — that just opens a page; use web_search.\n"
+        f"  🔗 ALWAYS include the source links (the 🔗 URLs from web_search) in your answer — every price/claim "
+        f"should have its link. If the user asks for links, give the exact URLs you used.\n"
+        f"  4. browser_agent: ONLY for interactive tasks that truly need a real browser — logging in, filling a "
+        f"form, adding to cart, booking, clicking through a flow. Not for reading/looking things up.\n"
         f"  5. control_app: open/close/focus desktop apps. Use action='search' first if unsure of exact app name.\n"
         f"🖥️ INSTALLED DESKTOP APPS COME FIRST: Figma, Teams, Slack, Outlook, Spotify, VS Code, and the Claude "
         f"desktop app are INSTALLED on this PC and already logged in. When the user names one of these, ALWAYS open "
@@ -958,7 +977,7 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
             return await _propose_workflow(input_data)
 
         elif name == "jarvis_retrieve":
-            from compression import retrieve
+            from tokenjuice import retrieve
             return retrieve(input_data["id"], input_data.get("start"), input_data.get("end"))
 
         elif name == "read_emails":
@@ -1235,7 +1254,7 @@ class ClaudeBrain:
                 # (recoverable via jarvis_retrieve). Skip the retrieve tool itself.
                 if tool_use.name != "jarvis_retrieve":
                     try:
-                        from compression import compress as _compress
+                        from tokenjuice import compress as _compress
                         result_str = _compress(tool_use.name, result_str)
                     except Exception:
                         pass
