@@ -110,6 +110,51 @@ class WorkerRegistry:
         self._tasks[worker_id] = task
         return run_id
 
+    def resume_interrupted(self, auto: bool = False) -> list[str]:
+        """Runs left 'running'/'pending' by a crash/restart are resumable. Mark them
+        'paused' and, if auto=True, re-drive each from its saved checkpoint."""
+        with session_scope() as s:
+            rows = s.query(WorkflowRun).filter(WorkflowRun.status.in_(["running", "pending"])).all()
+            interrupted = [(r.id, r.worker_id) for r in rows]
+            for r in rows:
+                r.status = "paused"
+                s.add(r)
+        for rid, wid in interrupted:
+            log.info(f"↩ Interrupted run {rid} is resumable (worker {wid})")
+            if auto:
+                asyncio.create_task(self.resume_run(wid, rid))
+        return [rid for rid, _ in interrupted]
+
+    async def resume_run(self, worker_id: str, run_id: str) -> bool:
+        """Re-drive an interrupted run; the engine continues from its checkpoint."""
+        worker = self.get_worker(worker_id)
+        if worker is None:
+            return False
+        existing = self._tasks.get(worker_id)
+        if existing and not existing.done():
+            return False
+        with session_scope() as s:
+            run = s.get(WorkflowRun, run_id)
+            if run is None:
+                return False
+            workflow_id = run.workflow_id
+
+        from workflows.engine import WorkflowEngine
+
+        async def _drive():
+            try:
+                await WorkflowEngine(worker, workflow_id, run_id).execute()
+            except asyncio.CancelledError:
+                await self._mark_run_cancelled(run_id, worker_id)
+                raise
+            except Exception as e:  # pragma: no cover
+                log.error(f"Resume {run_id} crashed: {e}")
+            finally:
+                self._tasks.pop(worker_id, None)
+
+        self._tasks[worker_id] = asyncio.create_task(_drive())
+        return True
+
     async def stop_run(self, worker_id: str) -> bool:
         task = self._tasks.get(worker_id)
         if not task or task.done():

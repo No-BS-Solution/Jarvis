@@ -82,6 +82,11 @@ export const useAppStore = create((set, get) => ({
   clearApprovalById: (id) =>
     set((s) => ({ approvalQueue: s.approvalQueue.filter((x) => x.approval_id !== id) })),
 
+  // ── Workflow proposal (agent proposes, human enables) ──
+  pendingProposal: null, // { name, steps, trigger_type }
+  setPendingProposal: (p) => set({ pendingProposal: p }),
+  clearProposal: () => set({ pendingProposal: null }),
+
   // ── Helpers ────────────────────────────────────────────
   selectedWorker: () => {
     const { workers, selectedWorkerId } = get();

@@ -46,6 +46,21 @@ class WorkflowEngine:
                     setattr(run, k, v)
                 s.add(run)
 
+    def _load_checkpoint(self) -> tuple[int, list[str]]:
+        """Return (start_step_index, context_lines) to resume from, or (0, [])."""
+        with session_scope() as s:
+            run = s.get(WorkflowRun, self.run_id)
+            raw = run.checkpoint_state if run else "{}"
+        try:
+            cp = json.loads(raw or "{}")
+            return int(cp.get("step_index", 0)), list(cp.get("context_lines", []))
+        except Exception:
+            return 0, []
+
+    def _save_checkpoint(self, step_index: int, context_lines: list[str]) -> None:
+        self._update_run(checkpoint_state=json.dumps(
+            {"step_index": step_index, "context_lines": context_lines}))
+
     async def execute(self) -> None:
         steps, role, wf_name = self._load()
 
@@ -61,8 +76,13 @@ class WorkflowEngine:
                             "worker_id": self.worker.id, "status": "success"})
             return
 
-        context_lines: list[str] = []
-        for i, step in enumerate(steps):
+        # Resume from a checkpoint if this run was interrupted earlier.
+        start_index, context_lines = self._load_checkpoint()
+        if start_index > 0:
+            log.info(f"↩ Resuming run {self.run_id} from step {start_index + 1}/{len(steps)}")
+
+        for i in range(start_index, len(steps)):
+            step = steps[i]
             self._update_run(current_step_index=i)
             await bus.emit({"type": "step_update", "run_id": self.run_id, "step_index": i,
                             "status": "running", "title": step.get("title", f"Step {i+1}")})
@@ -90,6 +110,8 @@ class WorkflowEngine:
                 return
 
             context_lines.append(f"Step {i+1} ({step.get('title', '')}): {result.summary}")
+            # Checkpoint AFTER the step completes → resume at the next step on restart.
+            self._save_checkpoint(i + 1, context_lines)
             await bus.emit({"type": "step_update", "run_id": self.run_id, "step_index": i,
                             "status": "done", "timestamp": _utcnow().isoformat(),
                             "summary": result.summary, "screenshot_b64": result.screenshot_b64})

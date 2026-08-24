@@ -21,6 +21,8 @@ import anthropic
 from config import cfg
 from events import bus
 from concurrency import run_tool
+from brain import router
+from brain.harness import ToolGuard, classify_error
 from tools.desktop import DESKTOP_TOOLS, DESKTOP_TOOL_NAMES, execute_desktop_tool
 
 _OS = platform.system()  # 'Windows' | 'Darwin' | 'Linux'
@@ -483,35 +485,47 @@ TOOLS: list[dict] = [
         },
     },
     {
-        "name": "read_webmail",
+        "name": "propose_workflow",
         "description": (
-            "Check the user's ALREADY-LOGGED-IN webmail in the browser and return precise, summary-ready text. "
-            "PREFERRED way to check email (no IMAP/passwords). It reads the UNREAD count from the sidebar and "
-            "OPENS the first unread messages to read their FULL bodies (not just inbox snippets), so summaries "
-            "are accurate. For 'check all my email', use provider='all' — it checks Gmail AND Outlook. Uses a "
-            "persistent browser profile (sign in once, stays logged in)."
+            "Draft a reusable multi-step workflow/automation for the user to REVIEW and enable. Use this when you "
+            "notice a repeated or automatable task worth saving. IMPORTANT: you CANNOT create or enable it yourself "
+            "— this only shows the user a proposal card; they click 'Save & enable'. Describe clear steps."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "provider": {"type": "string", "description": "'all' (Gmail + Outlook), or gmail | outlook | proton | yahoo, or a full mailbox URL. Default 'all'."},
-                "open_count": {"type": "integer", "description": "How many unread emails to fully open & read. 0 = auto (use the sidebar unread count, capped). Set e.g. 3 to limit."},
+                "name": {"type": "string", "description": "Short workflow name."},
+                "steps": {
+                    "type": "array",
+                    "description": "Ordered steps.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "description": {"type": "string"},
+                        },
+                        "required": ["title"],
+                    },
+                },
+                "trigger": {"type": "string", "description": "manual | daily | weekly | continuous. Default manual."},
             },
+            "required": ["name", "steps"],
         },
     },
     {
-        "name": "open_email",
+        "name": "jarvis_retrieve",
         "description": (
-            "Open ONE specific email in the logged-in webmail and read its full body as TEXT (for a detailed "
-            "summary or report). For Gmail, `query` searches (e.g. sender or subject) and opens the top hit."
+            "Fetch the FULL original of a tool result that was compacted. When a result ends with a marker like "
+            "⟦tj:abc123⟧, call this with that id to get the complete text (optionally a start/end character range)."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "provider": {"type": "string", "description": "gmail | outlook | proton | yahoo. Default gmail."},
-                "query": {"type": "string", "description": "Search terms to find the email (sender, subject, keywords)."},
+                "id": {"type": "string", "description": "The id from the ⟦tj:…⟧ marker."},
+                "start": {"type": "integer", "description": "Optional start character offset."},
+                "end": {"type": "integer", "description": "Optional end character offset."},
             },
-            "required": ["query"],
+            "required": ["id"],
         },
     },
     {
@@ -668,13 +682,17 @@ def _build_system_prompt() -> str:
         f"open its website, NEVER click a browser bookmark/tab for it, and NEVER try to log in on the web — the "
         f"desktop app is already signed in. Only fall back to the browser if opening the desktop app truly fails.\n\n"
         f"EMAIL & CALENDAR:\n"
-        f"📧 CHECKING EMAIL: the user is ALREADY LOGGED IN to their webmail in the browser. When they say "
-        f"'check my email' or 'check all my email', call read_webmail(provider='all') — it checks BOTH Gmail AND "
-        f"Outlook, reads the unread count from each sidebar, and OPENS the first unread messages to read their "
-        f"full bodies so your summary is precise (don't rely on inbox snippets alone). Use provider='gmail' or "
-        f"'outlook' to check just one. For one specific message, use open_email(provider, query). Fall back to "
-        f"read_emails (IMAP) only if the browser path fails. After checking, give a per-mailbox summary: how many "
-        f"unread, and a tight bullet per important message with who/what/any action needed.\n"
+        f"📧 CHECKING EMAIL — use the user's REAL, already-signed-in apps. NEVER open a separate/incognito "
+        f"browser and NEVER sign in (a fresh profile that asks for login is WRONG — the user is already logged in):\n"
+        f"  • OUTLOOK: the Outlook DESKTOP app is INSTALLED and signed in. Do open_application('outlook') → "
+        f"ui_focus('Outlook') → ui_inspect to see the message list, then read the unread items. Do NOT open "
+        f"outlook.office.com or any website for Outlook.\n"
+        f"  • GMAIL: use the user's real browser (it's already logged in). get_screen_state FIRST — if Gmail is "
+        f"already open in a tab, switch to it; only open_application('https://mail.google.com') if it isn't. Never log in.\n"
+        f"  • BE PRECISE: read the sidebar unread count, then OPEN the first few unread messages (ui_click the row, "
+        f"or click it) and read the FULL body — don't rely on inbox-row snippets. Cover up to ~5 unread.\n"
+        f"  • 'check all my email' = do BOTH Outlook (desktop app) AND Gmail (real browser), then give a per-mailbox "
+        f"summary: unread count + a tight bullet per important message (who / what / any action needed).\n"
         f"For calendar: {prefs.get('calendar_app', 'google_calendar')}. Web services → browser_agent. Native apps → control_app.\n\n"
         f"{notes_instructions}\n"
         f"OPERATING SYSTEM: You are running on {_OS}. "
@@ -830,6 +848,26 @@ def _trim_old_images(messages: list[dict]) -> None:
                 block["content"] = new_content
 
 
+async def _propose_workflow(data: dict) -> str:
+    """Validate + broadcast a candidate workflow for the user to review. Never saves."""
+    name = (data.get("name") or "Proposed workflow").strip()[:80]
+    raw_steps = data.get("steps") or []
+    steps = []
+    for s in raw_steps:
+        if isinstance(s, str) and s.strip():
+            steps.append({"title": s.strip()[:80], "description": s.strip()})
+        elif isinstance(s, dict) and s.get("title"):
+            steps.append({"title": str(s["title"])[:80], "description": str(s.get("description", ""))})
+    if not steps:
+        return "A workflow needs at least one step — nothing proposed."
+    trigger = (data.get("trigger") or "manual").lower()
+    proposal = {"name": name, "steps": steps, "trigger_type": trigger}
+    await bus.emit({"type": "workflow_proposal", "proposal": proposal})
+    listing = "\n".join(f"  {i+1}. {s['title']}" for i, s in enumerate(steps))
+    return (f"Proposed workflow '{name}' ({len(steps)} steps, trigger: {trigger}). Shown to the user to review "
+            f"and enable — I cannot enable it myself:\n{listing}")
+
+
 async def _execute_tool(name: str, input_data: dict) -> str | dict:
     """Dispatch a tool call. Returns str or dict with screenshot_b64."""
     global _last_screenshot_time
@@ -916,15 +954,12 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
             from tools.web_search import web_search
             return await web_search(input_data["query"])
 
-        elif name == "read_webmail":
-            from tools.webmail import read_webmail
-            return await read_webmail(provider=input_data.get("provider", "all"),
-                                      open_count=int(input_data.get("open_count", 0)))
+        elif name == "propose_workflow":
+            return await _propose_workflow(input_data)
 
-        elif name == "open_email":
-            from tools.webmail import open_email
-            return await open_email(provider=input_data.get("provider", "gmail"),
-                                    query=input_data.get("query", ""))
+        elif name == "jarvis_retrieve":
+            from compression import retrieve
+            return retrieve(input_data["id"], input_data.get("start"), input_data.get("end"))
 
         elif name == "read_emails":
             from tools.email import get_emails
@@ -1066,7 +1101,7 @@ class ClaudeBrain:
 
     def __init__(self):
         self.client = anthropic.AsyncAnthropic(api_key=cfg.ANTHROPIC_API_KEY)
-        self.model = cfg.CLAUDE_MODEL
+        self.model = router.pick("agentic")  # main tool-using loop
         self.system_prompt = _build_system_prompt()
 
     def _build_system_prompt(self):
@@ -1117,6 +1152,9 @@ class ClaudeBrain:
             active_tools = TOOLS + mcp_manager.tool_defs()
         except Exception:
             active_tools = TOOLS
+
+        guard = ToolGuard()   # no-progress circuit breaker for this turn
+        halt_reason = ""
 
         for _ in range(max_iterations):
             text_parts: list[str] = []
@@ -1193,6 +1231,22 @@ class ClaudeBrain:
 
                 yield {"type": "tool_result", "tool": tool_use.name, "result": result_str, "screenshot_b64": screenshot_b64}
 
+                # Compress big outputs before feeding them back to the model
+                # (recoverable via jarvis_retrieve). Skip the retrieve tool itself.
+                if tool_use.name != "jarvis_retrieve":
+                    try:
+                        from compression import compress as _compress
+                        result_str = _compress(tool_use.name, result_str)
+                    except Exception:
+                        pass
+
+                # Self-healing: react to repeated identical failures.
+                decision = guard.observe(tool_use.name, tool_use.input, result_str)
+                if decision["action"] == "nudge":
+                    result_str = result_str + "\n" + decision["message"]
+                elif decision["action"] == "halt":
+                    halt_reason = decision["message"]
+
                 content: list[dict] = [{"type": "text", "text": result_str}]
                 if screenshot_b64:
                     content.append({
@@ -1209,18 +1263,24 @@ class ClaudeBrain:
             tool_results = [blocks_by_id[tu.id] for tu in tool_uses]
             claude_messages.append({"role": "user", "content": tool_results})
 
-        # Ran out of iterations without finishing. Instead of a generic message,
-        # ask the model ONCE (no tools) for a real hand-back so the user knows what
-        # happened and what's needed — this is the "tell me when you're stuck" path.
+            # Circuit breaker tripped — stop looping on a broken action.
+            if halt_reason:
+                break
+
+        # Ran out of iterations (or the circuit breaker halted). Ask the model ONCE
+        # (no tools) for a real hand-back so the user knows what happened and what's
+        # needed — this is the "tell me when you're stuck" path.
         handoff = ""
         try:
+            stop_note = (f"A tool kept failing: {halt_reason} STOP taking actions now."
+                         if halt_reason
+                         else "You've reached the action limit without finishing this task. STOP taking actions now.")
             claude_messages.append({"role": "user", "content": (
-                "You've reached the action limit without finishing this task. STOP taking actions now. "
-                "Write a short, plain hand-back to the user (no tool calls): (1) what you were trying to do, "
-                "(2) how far you got, (3) what blocked you, and (4) exactly what you need from them to continue "
-                "— or offer that they do it once while you watch in Shadow Mode.")})
+                stop_note + " Write a short, plain hand-back to the user (no tool calls): (1) what you were "
+                "trying to do, (2) how far you got, (3) what blocked you, and (4) exactly what you need from "
+                "them to continue — or offer that they do it once while you watch in Shadow Mode.")})
             resp = await self.client.messages.create(
-                model=self.model, max_tokens=600, system=system_for_call, messages=claude_messages,
+                model=router.pick("summarize"), max_tokens=600, system=system_for_call, messages=claude_messages,
             )
             handoff = "".join(b.text for b in resp.content if b.type == "text").strip()
         except Exception:

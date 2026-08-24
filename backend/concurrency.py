@@ -59,7 +59,7 @@ EXCLUSIVE_TOOLS: set[str] = set(DESKTOP_TOOL_NAMES) | {
     "type_text", "press_key", "smart_click", "ui_click", "ui_type",
     "human_scroll", "human_right_click", "watch_for",
     # real, visible browser automation
-    "browser_agent", "smart_browser_execute", "read_webmail", "open_email",
+    "browser_agent", "smart_browser_execute",
     # blocking / irreversible → serialize so approval prompts don't collide
     "request_approval", "send_telegram_message", "run_terminal_command",
     "file_operation",

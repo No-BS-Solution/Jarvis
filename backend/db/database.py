@@ -31,12 +31,34 @@ engine = create_engine(
 
 
 def init_db() -> None:
-    """Create all tables. Safe to call repeatedly (idempotent)."""
+    """Create all tables + apply lightweight column migrations. Idempotent."""
     # Importing models registers them on SQLModel.metadata
     from . import models  # noqa: F401
 
     SQLModel.metadata.create_all(engine)
+    _ensure_columns()
     log.info(f"📀 Database ready at {DB_PATH}")
+
+
+def _ensure_columns() -> None:
+    """Add columns introduced after a table was first created (SQLite only)."""
+    from . import models
+    needed = {
+        models.WorkflowRun.__tablename__: [("checkpoint_state", "TEXT DEFAULT '{}'")],
+    }
+    try:
+        with engine.begin() as conn:
+            for table, cols in needed.items():
+                rows = list(conn.exec_driver_sql(f"PRAGMA table_info({table})"))
+                existing = {row[1] for row in rows}
+                if not existing:
+                    continue  # table not created yet — create_all handles it
+                for name, decl in cols:
+                    if name not in existing:
+                        conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+                        log.info(f"🛠  Added column {table}.{name}")
+    except Exception as e:  # pragma: no cover
+        log.warning(f"column migration skipped: {e}")
 
 
 def get_session() -> Iterator[Session]:

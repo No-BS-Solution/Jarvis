@@ -28,16 +28,20 @@ async def _drive(brain, user_text):
 
 async def test_check_all_mail_accounts(monkeypatch):
     """Reads Gmail + Outlook + Proton (one browser → serialized), then merges."""
+    # New flow: Outlook via the installed DESKTOP app (open + UI Automation),
+    # Gmail via the user's real browser. These all drive the one physical screen,
+    # so they must serialize (never two desktop actions at once).
     turn1 = FakeResponse(
         content=[
-            tool_use("read_webmail", {"provider": "gmail"}, "m1"),
-            tool_use("read_webmail", {"provider": "outlook"}, "m2"),
-            tool_use("read_webmail", {"provider": "proton"}, "m3"),
+            tool_use("open_application", {"app": "outlook"}, "o1"),
+            tool_use("ui_inspect", {"window": "Outlook"}, "o2"),
+            tool_use("open_application", {"app": "https://mail.google.com"}, "g1"),
+            tool_use("get_screen_state", {}, "g2"),
         ],
         stop_reason="tool_use",
     )
     turn2 = FakeResponse(
-        content=[text("Across all 3 inboxes you have 5 unread; 1 needs a reply today.")],
+        content=[text("Outlook: 3 unread; Gmail: 2 unread. 1 from your manager needs a reply today.")],
         stop_reason="end_turn",
     )
     brain = make_brain([turn1, turn2])
@@ -45,28 +49,33 @@ async def test_check_all_mail_accounts(monkeypatch):
     timeline = []
 
     async def fake_execute(name, input_data):
-        prov = (input_data or {}).get("provider", "")
-        timeline.append(("start", prov, time.perf_counter()))
-        await asyncio.sleep(0.12)
-        timeline.append(("end", prov, time.perf_counter()))
-        return f"{prov}: 2 unread messages"
+        timeline.append(("start", name, time.perf_counter()))
+        await asyncio.sleep(0.1)
+        timeline.append(("end", name, time.perf_counter()))
+        return f"{name}: ok"
 
     monkeypatch.setattr(claude, "_execute_tool", fake_execute)
 
     events, wall = await _drive(brain, "check all my email accounts and summarise")
 
-    providers = [e["input"]["provider"] for e in events if e["type"] == "tool_call"]
-    assert set(providers) == {"gmail", "outlook", "proton"}, "not all mailboxes were checked"
+    tools = [e["tool"] for e in events if e["type"] == "tool_call"]
+    apps = [e["input"].get("app", "") for e in events if e["type"] == "tool_call" and e["tool"] == "open_application"]
+    # Both mailboxes were addressed: Outlook desktop app + Gmail in the browser.
+    assert any("outlook" in a.lower() for a in apps), "Outlook desktop app not opened"
+    assert any("mail.google" in a.lower() for a in apps), "Gmail not opened in the browser"
+    assert "ui_inspect" in tools  # read Outlook via UI Automation, not a website
 
-    # One browser → the three reads serialize (never two at once).
+    # One physical screen → EXCLUSIVE desktop actions serialize (never two at once).
+    from concurrency import is_exclusive
     depth = 0
-    for kind, _, _ in sorted(timeline, key=lambda e: e[2]):
+    for kind, name, _ in sorted(timeline, key=lambda e: e[2]):
+        if not is_exclusive(name):
+            continue
         depth += 1 if kind == "start" else -1
-        assert depth <= 1, "two webmail reads ran at once (only one browser exists)"
+        assert depth <= 1, "two desktop actions ran at once (only one screen exists)"
 
-    # Ends with a single merged digest.
     assert events[-1]["type"] == "text_done"
-    assert "all 3 inboxes" in events[-1]["text"]
+    assert "unread" in events[-1]["text"].lower()
 
 
 async def test_research_task_parallel_searches(monkeypatch):
