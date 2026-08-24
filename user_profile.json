@@ -1,43 +1,16 @@
 {
-  "work": {
-    "field": "",
-    "company": "HTEC",
-    "title": "Product design engineer",
-    "projects": [],
-    "skills": []
-  },
-  "routines": {
-    "workout": "",
-    "sleep_time": "23:00",
-    "wake_time": "7:00",
-    "commute": "",
-    "morning_routine": "",
-    "work_hours": "07:00-15:00"
-  },
-  "locations": {
-    "office": "Ljubljana",
-    "home": "Ljubljana, Rusjanov trg",
-    "favorites": []
-  },
-  "contacts": [],
-  "accounts": {
-    "streaming": [],
-    "email": [
-      {
-        "address": "sekenikola@gmail.com",
-        "provider": "gmail",
-        "default": true,
-        "label": "personsal"
-      },
-      {
-        "address": "johnnyblue1983@gmail.com",
-        "provider": "gmail",
-        "default": false,
-        "label": "johhny"
-      }
-    ],
-    "social": [],
-    "messaging": []
+  "apprentice": {
+    "interview_done": true,
+    "answers": {
+      "tone": "Formal",
+      "tools": "Teams, Chrome, Claude, Figma, email, outlook",
+      "handoff": "Meetings notes and creating action points during the meeting and update along way how meeting is going and save them after the meeting",
+      "role": "I am a senior product designer Responsibilities of the role: \n\nPerform primary and secondary research \n\nDraw wireframes \n\nStylize graphical user interfaces \n\nConnect wireframes and graphical user interfaces into interactive prototypes \n\nCreate presentations for the stakeholders \n\nCreate graphic communication: illustrations, typographic compositions, static digital layouts (e.g. digital ads, newsletters), video and photo material, signs, and iconography (i.e. icon sets) \n\nParticipate in ceremonies with the delivery teams - scrum meetings, planning, reviews, and retrospectives \n\nSupport the development team with any questions they may have \n\nContribute to the roadmap creation by working closely with senior product team members and stakeholders \n\nPerform other tasks assigned by direct manager",
+      "people": "My team and Clients team of like 10 people",
+      "extra": "Thats it for now",
+      "neverdo": "hard-blocked on send/delete tools, actions",
+      "meetings": "My meetings can happen whenever they happen and meeting notes and action plans should go here"
+    }
   },
   "facts": [
     {
@@ -98,19 +71,51 @@
       "fact": "Anything else I should know about how you like to work? → Thats it for now",
       "learned_at": "2026-08-19T20:14:07",
       "source": "interview"
+    },
+    {
+      "fact": "New search skill: When searching for Confluence pages or other internal content via address bar autocomplete, open a new tab first, type the search term in the address bar to see autocomplete results, complete the search, then return to JARVIS and report findings. Do NOT just describe what I see — actually perform the search action.",
+      "learned_at": "2026-08-21T16:11:46",
+      "source": "conversation"
     }
   ],
-  "apprentice": {
-    "interview_done": true,
-    "answers": {
-      "tone": "Formal",
-      "tools": "Teams, Chrome, Claude, Figma, email, outlook",
-      "handoff": "Meetings notes and creating action points during the meeting and update along way how meeting is going and save them after the meeting",
-      "role": "I am a senior product designer Responsibilities of the role: \n\nPerform primary and secondary research \n\nDraw wireframes \n\nStylize graphical user interfaces \n\nConnect wireframes and graphical user interfaces into interactive prototypes \n\nCreate presentations for the stakeholders \n\nCreate graphic communication: illustrations, typographic compositions, static digital layouts (e.g. digital ads, newsletters), video and photo material, signs, and iconography (i.e. icon sets) \n\nParticipate in ceremonies with the delivery teams - scrum meetings, planning, reviews, and retrospectives \n\nSupport the development team with any questions they may have \n\nContribute to the roadmap creation by working closely with senior product team members and stakeholders \n\nPerform other tasks assigned by direct manager",
-      "people": "My team and Clients team of like 10 people",
-      "extra": "Thats it for now",
-      "neverdo": "hard-blocked on send/delete tools, actions",
-      "meetings": "My meetings can happen whenever they happen and meeting notes and action plans should go here"
-    }
+  "locations": {
+    "office": "Ljubljana",
+    "favorites": [],
+    "home": "Ljubljana, Rusjanov trg"
+  },
+  "routines": {
+    "workout": "",
+    "commute": "",
+    "wake_time": "7:00",
+    "sleep_time": "23:00",
+    "work_hours": "07:00-15:00",
+    "morning_routine": ""
+  },
+  "work": {
+    "skills": [],
+    "title": "Product design engineer",
+    "company": "HTEC",
+    "field": "",
+    "projects": []
+  },
+  "contacts": [],
+  "accounts": {
+    "social": [],
+    "streaming": [],
+    "messaging": [],
+    "email": [
+      {
+        "address": "sekenikola@gmail.com",
+        "provider": "gmail",
+        "default": true,
+        "label": "personsal"
+      },
+      {
+        "address": "johnnyblue1983@gmail.com",
+        "provider": "gmail",
+        "default": false,
+        "label": "johhny"
+      }
+    ]
   }
 }
