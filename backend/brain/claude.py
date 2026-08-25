@@ -833,6 +833,29 @@ async def _request_approval(action: str, detail: str) -> bool:
     return approved
 
 
+def _apply_message_cache(messages: list[dict]) -> None:
+    """Roll a single cache breakpoint onto the last message (incremental caching).
+
+    In a multi-iteration tool loop the whole prior history is resent every call.
+    Caching it means each iteration READS what the previous one wrote (~0.1×
+    price) instead of paying full input for the growing transcript. We keep just
+    ONE rolling breakpoint here (plus the system one) — well under the 4-max — and
+    move it to the newest turn each call so earlier cached prefixes still hit.
+    """
+    # Clear any prior message-level breakpoints (only the newest should carry one).
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict):
+                    block.pop("cache_control", None)
+    if not messages:
+        return
+    content = messages[-1].get("content")
+    if isinstance(content, list) and content and isinstance(content[-1], dict):
+        content[-1]["cache_control"] = {"type": "ephemeral"}
+
+
 def _trim_old_images(messages: list[dict]) -> None:
     """Replace all but the most recent screenshot with a placeholder.
 
@@ -1222,6 +1245,9 @@ class ClaudeBrain:
             # by area, so without this a long GUI task resends every screenshot each
             # turn and cost explodes. This is what makes a larger action budget safe.
             _trim_old_images(claude_messages)
+            # Cache the growing transcript so each loop iteration reads it (~0.1×)
+            # instead of paying full input for the whole history every time.
+            _apply_message_cache(claude_messages)
 
             # Stream tokens so the UI types the answer out cinematically.
             try:

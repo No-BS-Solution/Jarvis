@@ -17,9 +17,9 @@ import json
 import re
 from collections import OrderedDict
 
-MIN_COMPRESS = 2000     # don't bother below this many chars
-_HEAD = 1400
-_TAIL = 700
+MIN_COMPRESS = 1500     # compact anything larger than this
+_HEAD = 1000
+_TAIL = 500
 _CACHE_MAX = 256
 
 _cache: "OrderedDict[str, str]" = OrderedDict()
