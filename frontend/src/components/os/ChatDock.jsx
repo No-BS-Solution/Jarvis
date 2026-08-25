@@ -164,7 +164,8 @@ function Bubble({ role, text, streaming, usage }) {
       </div>
       {!isUser && usage && (usage.input || usage.output) ? (
         <div style={{ fontSize: 10.5, color: 'var(--ink-3)', margin: '3px 4px 0' }}>
-          ≈ ${Number(usage.cost_usd || 0).toFixed(4)} · {fmtK(usage.input || 0)}/{fmtK(usage.output || 0)} tok · {shortModel(usage.model)}
+          ≈ ${Number(usage.cost_usd || 0).toFixed(4)} · {fmtK(usage.input || 0)}/{fmtK(usage.output || 0)} tok
+          {usage.cache_read ? ` · ${fmtK(usage.cache_read)} cached` : ''} · {shortModel(usage.model)}
         </div>
       ) : null}
     </div>

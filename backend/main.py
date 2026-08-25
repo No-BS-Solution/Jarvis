@@ -672,10 +672,11 @@ async def _process_query(ws: WebSocket, user_text: str):
             elif event["type"] == "usage":
                 await manager.send(ws, MsgType.USAGE, {
                     "model": event.get("model"), "input": event.get("input", 0),
-                    "output": event.get("output", 0), "cost_usd": event.get("cost_usd", 0),
+                    "output": event.get("output", 0), "cache_read": event.get("cache_read", 0),
+                    "cost_usd": event.get("cost_usd", 0),
                 })
                 log.info(f"💰 {event.get('model')}: {event.get('input',0)}+{event.get('output',0)} tok "
-                         f"≈ ${event.get('cost_usd',0):.4f}")
+                         f"({event.get('cache_read',0)} cached) ≈ ${event.get('cost_usd',0):.4f}")
 
             elif event["type"] == "text_done":
                 full_response = event["text"]

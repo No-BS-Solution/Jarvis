@@ -91,9 +91,17 @@ PRICING = {
 }
 
 
-def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
+def estimate_cost(model: str, input_tokens: int, output_tokens: int,
+                  cache_read: int = 0, cache_write: int = 0) -> float:
+    """Estimate $ cost. Cached reads bill ~0.1×, cache writes ~1.25× of input price."""
     pin, pout = PRICING.get(model, PRICING[SONNET])
-    return round(input_tokens / 1e6 * pin + output_tokens / 1e6 * pout, 4)
+    return round(
+        input_tokens / 1e6 * pin
+        + output_tokens / 1e6 * pout
+        + cache_read / 1e6 * pin * 0.1
+        + cache_write / 1e6 * pin * 1.25,
+        4,
+    )
 
 
 def fallback_chain(hint: str = "agentic") -> list[str]:
