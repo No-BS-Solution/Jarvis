@@ -1148,35 +1148,56 @@ class ClaudeBrain:
         last_user = next((m.get("content") for m in reversed(claude_messages)
                           if m.get("role") == "user" and isinstance(m.get("content"), str)), "") or ""
         model = router.choose(last_user, source)   # cheap by default, strong only when needed
-        turn_tokens = {"in": 0, "out": 0}
+        turn_tokens = {"in": 0, "out": 0, "cache_read": 0, "cache_write": 0}
         MAX_TURN_TOKENS = int(os.getenv("JARVIS_TURN_TOKEN_CAP", "150000"))
         MAX_SHOTS = int(os.getenv("JARVIS_MAX_SCREENSHOTS", "8"))
         screenshot_count = 0
 
+        def _account(usage):
+            try:
+                turn_tokens["in"] += usage.input_tokens
+                turn_tokens["out"] += usage.output_tokens
+                turn_tokens["cache_read"] += getattr(usage, "cache_read_input_tokens", 0) or 0
+                turn_tokens["cache_write"] += getattr(usage, "cache_creation_input_tokens", 0) or 0
+            except Exception:
+                pass
+
         def _usage_event():
             return {"type": "usage", "model": model,
                     "input": turn_tokens["in"], "output": turn_tokens["out"],
-                    "cost_usd": router.estimate_cost(model, turn_tokens["in"], turn_tokens["out"])}
+                    "cache_read": turn_tokens["cache_read"],
+                    "cost_usd": router.estimate_cost(
+                        model, turn_tokens["in"], turn_tokens["out"],
+                        turn_tokens["cache_read"], turn_tokens["cache_write"])}
 
-        # Pull in any lessons relevant to what the user just asked (learned from
-        # earlier stuck moments / Shadow Mode). Only a few pertinent ones are added.
-        system_for_call = self.system_prompt
+        # Per-query lessons (playbook) + relevant memory. These VARY per query, so
+        # they go AFTER the cache breakpoint below and never bust the cached prefix.
+        volatile = ""
         try:
             if last_user:
                 from playbook import relevant_block
                 block = relevant_block(last_user, username=cfg.USERNAME)
                 if block:
-                    system_for_call = system_for_call + "\n\n" + block
-                # Durable memory tree: inject a few relevant facts/entities/episodes.
+                    volatile += "\n\n" + block
                 try:
                     from memory_tree import relevant_block as memory_block
                     mblock = memory_block(last_user)
                     if mblock:
-                        system_for_call = system_for_call + "\n\n" + mblock
+                        volatile += "\n\n" + mblock
                 except Exception:
                     pass
         except Exception:
             pass
+
+        # ── Prompt caching ──
+        # The big STABLE prefix (tool schemas + base system prompt) is resent on
+        # every tool-loop iteration and every turn. Cache it: cache reads bill at
+        # ~0.1×, cutting repeated input cost ~90%. The volatile block sits after
+        # the breakpoint so it never invalidates the cache.
+        system_for_call = [{"type": "text", "text": self.system_prompt,
+                            "cache_control": {"type": "ephemeral"}}]
+        if volatile.strip():
+            system_for_call.append({"type": "text", "text": volatile.strip()})
 
         # Built-in tools + any tools exposed by connected MCP servers.
         try:
@@ -1226,12 +1247,8 @@ class ClaudeBrain:
                         text_parts.append(block.text)
                         yield {"type": "text_delta", "text": block.text}
 
-            # Account tokens for the budget + cost display.
-            try:
-                turn_tokens["in"] += response.usage.input_tokens
-                turn_tokens["out"] += response.usage.output_tokens
-            except Exception:
-                pass
+            # Account tokens (incl. cache reads/writes) for the budget + cost display.
+            _account(getattr(response, "usage", None))
 
             for block in response.content:
                 if block.type == "tool_use":
@@ -1334,11 +1351,7 @@ class ClaudeBrain:
             resp = await self.client.messages.create(
                 model=router.pick("summarize"), max_tokens=600, system=system_for_call, messages=claude_messages,
             )
-            try:
-                turn_tokens["in"] += resp.usage.input_tokens
-                turn_tokens["out"] += resp.usage.output_tokens
-            except Exception:
-                pass
+            _account(getattr(resp, "usage", None))
             handoff = "".join(b.text for b in resp.content if b.type == "text").strip()
         except Exception:
             handoff = ""
