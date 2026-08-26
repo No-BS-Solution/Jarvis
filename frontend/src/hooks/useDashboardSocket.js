@@ -12,6 +12,7 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
   const setPendingApproval = useAppStore((s) => s.setPendingApproval);
   const clearApprovalById = useAppStore((s) => s.clearApprovalById);
   const setPendingProposal = useAppStore((s) => s.setPendingProposal);
+  const setFleetAgents = useAppStore((s) => s.setFleetAgents);
   const setToast = useAppStore((s) => s.setToast);
   const wsRef = useRef(null);
   const cbRef = useRef(onRunComplete);
@@ -66,6 +67,9 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
           case 'workflow_proposal':
             if (data.proposal) setPendingProposal(data.proposal);
             break;
+          case 'fleet_update':
+            setFleetAgents(data.agents || []);
+            break;
           case 'run_complete':
             setToast(data.status === 'success'
               ? { text: 'Skill completed ✓', tone: 'ok' }
@@ -89,5 +93,5 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
       clearTimeout(reconnect);
       try { wsRef.current?.close(); } catch { /* noop */ }
     };
-  }, [url, updateWorkerStatus, setPendingAmbiguity, setPendingApproval, clearApprovalById, setPendingProposal, setToast]);
+  }, [url, updateWorkerStatus, setPendingAmbiguity, setPendingApproval, clearApprovalById, setPendingProposal, setFleetAgents, setToast]);
 }

@@ -23,6 +23,10 @@ export const useAppStore = create((set, get) => ({
   toggleRail: () => set((s) => ({ railOpen: !s.railOpen })),
   setRailOpen: (open) => set({ railOpen: open }),
 
+  // ── Background-agent fleet (live indicator) ────────────
+  fleetAgents: [], // [{ id, status, task, elapsed_s, cost_usd, result }]
+  setFleetAgents: (agents) => set({ fleetAgents: Array.isArray(agents) ? agents : [] }),
+
   // ── Notes panel ────────────────────────────────────────
   notesOpen: false,
   setNotesOpen: (open) => set({ notesOpen: open }),

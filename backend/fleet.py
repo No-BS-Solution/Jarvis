@@ -38,6 +38,7 @@ class FleetManager:
         # id -> {task, desc, status, started, finished, result, cost}
         self.agents: dict[str, dict] = {}
         self._deliver = None            # async fn(text) injected by main.py
+        self._on_change = None          # async fn(status_list) — UI live updates
         self._counter = 0
         self.brain_factory = None       # override in tests; else ClaudeBrain
         self.max_concurrent = int(os.getenv("JARVIS_MAX_AGENTS", "4"))
@@ -51,6 +52,21 @@ class FleetManager:
     def set_deliver(self, fn) -> None:
         """Register the async delivery callback (Telegram + desktop broadcast)."""
         self._deliver = fn
+
+    def set_on_change(self, fn) -> None:
+        """Register an async callback fired (with the status list) whenever the
+        roster changes — used to push live updates to the desktop UI."""
+        self._on_change = fn
+
+    def _emit_change(self) -> None:
+        if self._on_change is None:
+            return
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                asyncio.ensure_future(self._on_change(self.status()))
+        except Exception:  # pragma: no cover
+            pass
 
     # ── lifecycle ──────────────────────────────────────────────────────────
 
@@ -83,6 +99,7 @@ class FleetManager:
             "cost": 0.0,
         }
         log.info(f"🤖 Fleet: spawned {agent_id} — {task_text[:80]}")
+        self._emit_change()
         return agent_id
 
     async def _run(self, agent_id: str, task_text: str) -> None:
@@ -117,6 +134,7 @@ class FleetManager:
             await self._notify(f"⚠️ Background {agent_id} failed — {rec['desc'][:60]}\n{e}")
         finally:
             rec["finished"] = time.time()
+            self._emit_change()
 
     async def _notify(self, text: str) -> None:
         if self._deliver is None:
@@ -131,6 +149,7 @@ class FleetManager:
         if not rec or rec["status"] != "running":
             return False
         rec["task"].cancel()
+        self._emit_change()
         return True
 
     # ── introspection ──────────────────────────────────────────────────────

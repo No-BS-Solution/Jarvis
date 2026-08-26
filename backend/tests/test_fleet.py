@@ -125,6 +125,25 @@ async def test_status_text():
     assert "done" in text
 
 
+async def test_on_change_fires_for_ui():
+    events = []
+
+    async def rec(status):
+        events.append(status)
+
+    f = _fleet(lambda: FakeBrain(result="R"))
+    f.set_on_change(rec)
+
+    aid = f.spawn("task")
+    await f.agents[aid]["task"]
+    await asyncio.sleep(0.05)   # let the scheduled change callbacks run
+
+    # Fired at least on spawn and on completion.
+    assert len(events) >= 2
+    # A later snapshot shows the agent finished.
+    assert any(any(a["status"] == "done" for a in snap) for snap in events)
+
+
 async def test_cancel_running_agent():
     gate = asyncio.Event()      # never set → agent stays running
     f = _fleet(lambda: FakeBrain(gate=gate))
