@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { useAppStore } from './store/appStore';
+import { loadSavedWallpaper } from './design/wallpapers';
 import { useWorkers } from './hooks/useWorkers';
 import { useApprentice } from './hooks/useApprentice';
 import { useDashboardSocket } from './hooks/useDashboardSocket';
@@ -19,12 +20,13 @@ export default function App() {
   useDashboardSocket('ws://localhost:8000/ws', () => refresh());
   const { loading, apprentice, interviewDone, questions, submitInterview } = useApprentice();
 
-  const teachingActive = useAppStore((s) => s.teachingActive);
   const selectedWorkerId = useAppStore((s) => s.selectedWorkerId);
   const selectWorker = useAppStore((s) => s.selectWorker);
   const toast = useAppStore((s) => s.toast);
   const setToast = useAppStore((s) => s.setToast);
   const agentControlling = useAppStore((s) => s.agentControlling);
+
+  useEffect(() => { loadSavedWallpaper(); }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -65,12 +67,8 @@ export default function App() {
       {/* draggable window title bar (frameless) */}
       <TopBar />
 
-      <div style={{
-        display: 'flex', gap: 14, padding: '48px 16px 0', height: 'calc(100vh - 90px)',
-        opacity: teachingActive ? 0.6 : 1, transition: 'opacity var(--duration-ui) var(--ease-ui)',
-      }}>
-        <IconRail />
-      </div>
+      {/* left slide-in icon drawer (self-positioned) */}
+      <IconRail />
 
       <ChatDock />
 

@@ -18,6 +18,11 @@ export const useAppStore = create((set, get) => ({
   settingsOpen: false,
   setSettingsOpen: (open) => set({ settingsOpen: open }),
 
+  // ── Side icon rail (slide-in drawer) ───────────────────
+  railOpen: false, // pinned-open; hover also peeks it open (see IconRail)
+  toggleRail: () => set((s) => ({ railOpen: !s.railOpen })),
+  setRailOpen: (open) => set({ railOpen: open }),
+
   // ── Notes panel ────────────────────────────────────────
   notesOpen: false,
   setNotesOpen: (open) => set({ notesOpen: open }),
