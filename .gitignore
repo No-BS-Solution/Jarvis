@@ -4,6 +4,9 @@ __pycache__/
 node_modules/
 dist/
 build/
+# but keep the committed app-icon assets (build/ is buildResources for electron-builder)
+!frontend/build/
+!frontend/build/**
 release/
 .vite/
 *.egg-info/
