@@ -95,6 +95,7 @@ function createWindow() {
     minWidth: 700,
     minHeight: 520,
     frame: false,
+    icon: path.join(__dirname, '..', 'build', 'icon.png'),
     backgroundColor: '#b9976c',
     webPreferences: {
       nodeIntegration: false,
