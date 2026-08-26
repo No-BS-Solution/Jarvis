@@ -44,11 +44,12 @@ export default function ApprovalModal() {
         )}
       </div>
       <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 14 }}>
-        Your apprentice wants to do something it can't undo. It won't proceed without your OK.
+        JARVIS wants to do something sensitive and won't proceed without your OK.
       </div>
 
+      {/* plain-language summary of exactly what will happen */}
       <div style={{
-        padding: '12px 14px', marginBottom: 8,
+        padding: '12px 14px', marginBottom: pending.detail ? 8 : 16,
         background: 'var(--accent-dim)', borderLeft: '3px solid var(--accent)',
         borderRadius: 'var(--radius-sm)', fontSize: 14, fontWeight: 600,
       }}>
@@ -56,14 +57,20 @@ export default function ApprovalModal() {
       </div>
 
       {pending.detail && (
-        <pre style={{
-          margin: '0 0 16px', padding: '10px 12px', maxHeight: 200, overflow: 'auto',
-          background: 'var(--bg-base)', border: '1px solid var(--border-subtle)',
-          borderRadius: 'var(--radius-sm)', fontFamily: 'var(--font-mono)', fontSize: 11,
-          color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-        }}>
-          {pending.detail}
-        </pre>
+        <>
+          <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: 0.3, textTransform: 'uppercase',
+            color: 'var(--text-tertiary, #8a8a96)', margin: '0 2px 4px' }}>
+            Technical details
+          </div>
+          <pre style={{
+            margin: '0 0 16px', padding: '10px 12px', maxHeight: 200, overflow: 'auto',
+            background: 'var(--bg-base)', border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-sm)', fontFamily: 'var(--font-mono)', fontSize: 11,
+            color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+          }}>
+            {pending.detail}
+          </pre>
+        </>
       )}
 
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
