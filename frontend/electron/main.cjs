@@ -88,6 +88,11 @@ function stopBackend() {
   }
 }
 
+// Windows prefers a multi-size .ico for the window/taskbar icon; png elsewhere.
+const ICON_PATH = path.join(
+  __dirname, '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'
+);
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -95,7 +100,7 @@ function createWindow() {
     minWidth: 700,
     minHeight: 520,
     frame: false,
-    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    icon: ICON_PATH,
     backgroundColor: '#b9976c',
     webPreferences: {
       nodeIntegration: false,
@@ -112,6 +117,10 @@ function createWindow() {
 
   installAppMenu();          // clipboard keyboard shortcuts
   installContextMenu(mainWindow);  // right-click cut/copy/paste
+
+  // Belt-and-suspenders: some Windows builds ignore the constructor icon, so set
+  // it again explicitly once the window exists.
+  try { mainWindow.setIcon(ICON_PATH); } catch (e) { /* noop */ }
 
   mainWindow.on('closed', () => { mainWindow = null; });
 }
@@ -168,6 +177,13 @@ ipcMain.on('jarvis:notify', (_e, payload) => {
   // Flash the taskbar button if the OS refused to raise the window.
   try { if (mainWindow && !mainWindow.isFocused()) mainWindow.flashFrame(true); } catch (e) { /* noop */ }
 });
+
+// On Windows the taskbar groups a window by its AppUserModelID and shows that
+// app's icon. Without this, a dev run is grouped under electron.exe and shows the
+// default Electron icon. Setting it to our appId makes Windows use OUR icon.
+if (process.platform === 'win32') {
+  try { app.setAppUserModelId('com.jarvis.apprentice'); } catch (e) { /* noop */ }
+}
 
 app.whenReady().then(() => {
   startBackend();
