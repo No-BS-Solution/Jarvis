@@ -6,6 +6,31 @@ import { useAppStore } from '../../store/appStore';
 import ActivityTrace from './ActivityTrace';
 
 /**
+ * Hard capability challenges you can fire straight into the chat to watch JARVIS
+ * work (and see exactly where it blocks) in the real UI: the activity trace shows
+ * every tool call, the fleet pill lights up for background agents, and the
+ * approval modal appears on gated actions.
+ */
+const CHALLENGES = [
+  { label: '🧮 Reasoning only (no tools)',
+    prompt: 'Do all three with no web lookups: (1) compute 2^16 minus 1000, (2) convert 135 minutes into hours and minutes, (3) name the capital of Australia.' },
+  { label: '🔎 Deep research + links',
+    prompt: 'Compare the three best wireless earbuds under 150 EUR I can buy in Slovenia right now. For each: price, one strength, one weakness, and a purchase link. Then recommend one and justify it in two sentences.' },
+  { label: '⚡ Two things at once',
+    prompt: 'Two things at once: the current weather in Ljubljana, AND search for the announced release window for GTA 6. Give me both, clearly separated.' },
+  { label: '🤖 Background agents (fleet)',
+    prompt: 'Kick off TWO background agents now, in parallel: (A) research the 3 best standing desks under 400 EUR in the EU with links; (B) write a punchy 120-word announcement for a personal AI assistant called JARVIS. Confirm they are running.' },
+  { label: '📧 Check all my email',
+    prompt: 'Check all my email across every account and summarise what needs my attention today.' },
+  { label: '🗂️ Filesystem: Downloads',
+    prompt: 'Using my computer\'s filesystem, look in my Downloads folder and list the 5 most recently modified files with their sizes, then suggest which look safe to delete.' },
+  { label: '🪟 What windows are open?',
+    prompt: 'Which application windows do I currently have open right now?' },
+  { label: '🛑 Draft email (approval gate)',
+    prompt: 'Compose a short, polite email to jane.doe@example.com declining her invitation to speak at her event next month, and get it ready to send. Do NOT actually send it until I approve.' },
+];
+
+/**
  * Chat surface. The bottom pill is always present; once a conversation starts it
  * expands into a large glass panel filling the whole center area.
  */
@@ -14,10 +39,40 @@ export default function ChatDock() {
   const chatActive = useAppStore((s) => s.chatActive);
   const setChatActive = useAppStore((s) => s.setChatActive);
   const [value, setValue] = React.useState('');
+  const [showTests, setShowTests] = React.useState(false);
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
+  const autoRef = useRef({ on: false, queue: [], armed: false });
 
   const busy = ['thinking', 'responding'].includes(state);
+
+  const runChallenge = React.useCallback((text) => {
+    send({ type: 'text_input', data: { text } });
+    setChatActive(true);
+  }, [send, setChatActive]);
+
+  const runAll = () => {
+    setShowTests(false);
+    autoRef.current = { on: true, queue: CHALLENGES.slice(1).map((c) => c.prompt), armed: false };
+    runChallenge(CHALLENGES[0].prompt);
+  };
+
+  // Sequential "Run all": send the next challenge only after the current one
+  // has actually run and finished (observed busy go true → false).
+  useEffect(() => {
+    const a = autoRef.current;
+    if (!a.on) return;
+    if (busy) { a.armed = true; return; }
+    if (a.armed) {
+      a.armed = false;
+      if (a.queue.length) {
+        const next = a.queue.shift();
+        const t = setTimeout(() => runChallenge(next), 900);
+        return () => clearTimeout(t);
+      }
+      a.on = false;
+    }
+  }, [busy, runChallenge]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
@@ -56,9 +111,53 @@ export default function ChatDock() {
           backdropFilter: 'blur(28px)', WebkitBackdropFilter: 'blur(28px)',
           animation: 'panelIn 240ms var(--ease-ui)',
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 20px', borderBottom: '1px solid var(--glass-border)' }}>
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8, padding: '14px 20px', borderBottom: '1px solid var(--glass-border)' }}>
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--ok)' }} />
             <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>Apprentice</span>
+            <span style={{ flex: 1 }} />
+            <button onClick={() => setShowTests((s) => !s)} title="Run a capability challenge"
+              className="glass-hoverable"
+              style={{
+                height: 30, padding: '0 12px', borderRadius: 8, cursor: 'pointer',
+                border: '1px solid var(--glass-border)', background: 'var(--glass-strong)',
+                color: 'var(--ink)', fontSize: 12.5, fontWeight: 600,
+              }}>
+              🧪 Test {showTests ? '▴' : '▾'}
+            </button>
+
+            {showTests && (
+              <div style={{
+                position: 'absolute', top: 52, right: 16, width: 340, zIndex: 60,
+                background: 'var(--glass-strong)', border: '1px solid var(--glass-border)',
+                borderRadius: 12, boxShadow: 'var(--glass-shadow)', backdropFilter: 'blur(24px)',
+                padding: 8, animation: 'previewIn 160ms var(--ease-ui)',
+              }}>
+                <button onClick={runAll} disabled={busy}
+                  style={{
+                    width: '100%', textAlign: 'left', padding: '9px 12px', marginBottom: 6, borderRadius: 9,
+                    border: 'none', cursor: busy ? 'default' : 'pointer',
+                    background: busy ? 'rgba(120,120,130,0.2)' : 'var(--os-accent)', color: '#fff',
+                    fontSize: 13, fontWeight: 700,
+                  }}>
+                  ▶ Run all challenges (in sequence)
+                </button>
+                <div style={{ fontSize: 11, color: 'var(--ink-3)', padding: '2px 6px 6px' }}>
+                  …or run one and watch the activity trace / fleet pill / approval modal:
+                </div>
+                {CHALLENGES.map((c) => (
+                  <button key={c.label} disabled={busy}
+                    onClick={() => { setShowTests(false); runChallenge(c.prompt); }}
+                    className="glass-hoverable"
+                    style={{
+                      display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', marginTop: 2,
+                      borderRadius: 8, border: 'none', cursor: busy ? 'default' : 'pointer',
+                      background: 'transparent', color: 'var(--ink)', fontSize: 12.5, opacity: busy ? 0.5 : 1,
+                    }}>
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
