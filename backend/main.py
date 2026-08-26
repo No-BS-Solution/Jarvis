@@ -292,6 +292,25 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning(f"Auto-fetch not scheduled: {e}")
 
+    # Proactive agents (opt-in daily briefing → Telegram + desktop).
+    try:
+        from proactive import register_proactive
+
+        async def _deliver_proactive(text: str):
+            try:
+                from clients.telegram_client import send_telegram_message
+                await send_telegram_message(text)
+            except Exception:
+                pass
+            try:
+                await manager.broadcast(MsgType.RESPONSE_DONE, {"text": text})
+            except Exception:
+                pass
+
+        register_proactive(scheduler.scheduler, brain, _deliver_proactive)
+    except Exception as e:
+        log.warning(f"Proactive agents not scheduled: {e}")
+
     # Bridge the worker/run event bus onto all connected desktop WebSocket clients.
     async def _bus_to_ws(event: dict):
         payload = json.dumps({"type": event.get("type", "event"), "data": event, "ts": _now()})
