@@ -402,6 +402,15 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "list_windows",
+        "description": (
+            "List the app windows that are ALREADY OPEN (the taskbar). Call this BEFORE opening anything so you "
+            "reuse a window that's already running (e.g. Brave, Outlook, Explorer) instead of opening a duplicate. "
+            "If what you need is in the list, ui_focus it; only open_application when it's genuinely not open."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "ui_focus",
         "description": (
             "Bring a native app window to the FRONT and confirm it's actually foregrounded. ALWAYS call this "
@@ -735,7 +744,13 @@ def _build_system_prompt() -> str:
         + "\n\n"
         f"CONTROLLING THIS PC (works on {_OS}):\n"
         f"  - open_application(app='notepad' | 'chrome' | 'code' | 'https://gmail.com'): launch an app or URL.\n"
-        f"  These control the user's REAL screen, mouse and keyboard. Act; don't give the user manual steps.\n\n"
+        f"  These control the user's REAL screen, mouse and keyboard. Act; don't give the user manual steps.\n"
+        f"♻️ REUSE BEFORE OPENING — the user hates duplicate windows/tabs. BEFORE open_application, call "
+        f"list_windows() to see what's already running. If the app you need is already open, ui_focus it and use "
+        f"it — do NOT open a second copy. For a website (Gmail, Calendar, a docs page): if a browser is already "
+        f"open, focus it and check its TABS (ui_inspect lists tab names, or look at the screen) — if a tab for that "
+        f"site is already open, SWITCH to it (click the tab) instead of opening a new tab or window. Only open "
+        f"fresh when it genuinely isn't open anywhere.\n\n"
         f"🎛️ UI AUTOMATION FIRST — this is the DEFAULT for driving ANY app (Teams, Outlook, Figma, Chrome, "
         f"Explorer, Settings, the Claude desktop app, etc.), because it's token-free, precise, and reliable:\n"
         f"  1. ui_focus(window='X') FIRST — bring the app to the front and confirm it (some apps auto-hide when "
@@ -1016,6 +1031,10 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
         elif name == "find_contact":
             from tools.contacts import find_contact
             return find_contact(input_data["query"])
+
+        elif name == "list_windows":
+            from tools.win_control import list_windows
+            return list_windows()
 
         elif name == "ui_focus":
             from tools.win_control import ui_focus

@@ -129,6 +129,33 @@ def _find_window(title: str):
     return wins[0]
 
 
+def list_windows() -> str:
+    """List open top-level app windows (the 'taskbar') so JARVIS can REUSE one
+    instead of opening a duplicate. Call this before open_application."""
+    if not _IS_WIN:
+        return "UI automation is Windows-only."
+    try:
+        d = _desktop()
+        seen, out = set(), []
+        for w in d.windows():
+            try:
+                if not w.is_visible():
+                    continue
+                title = (w.window_text() or "").strip()
+            except Exception:
+                continue
+            if not title or title in seen:
+                continue
+            seen.add(title)
+            out.append(f"  • {title[:100]}")
+        if not out:
+            return "No open app windows found — nothing to reuse; open what you need."
+        return ("Open windows right now (reuse one with ui_focus instead of opening a duplicate):\n"
+                + "\n".join(out[:40]))
+    except Exception as e:
+        return f"list_windows error: {e}"
+
+
 def ui_focus(window: str = "") -> str:
     """Bring a native app window to the front and CONFIRM it's actually there.
 
