@@ -464,8 +464,9 @@ TOOLS: list[dict] = [
     {
         "name": "file_operation",
         "description": (
-            "Move, rename, copy, delete, or create folders on disk. Use for organizing files. "
-            "Destructive actions (move/rename/copy/delete) require user approval automatically. "
+            "Organize files on disk. Creating folders (mkdir), moving, renaming, and copying run FREELY — "
+            "no approval needed, so use them to arrange the user's files whenever asked. DELETE is the ONLY "
+            "action that requires approval (it asks the user first and can be permanent). "
             "Use list_directory first to see what's there."
         ),
         "input_schema": {
@@ -770,6 +771,12 @@ def _build_system_prompt() -> str:
         f"they can tell you to continue. If another mailbox/account is ALREADY open and signed in, offer to read "
         f"that one instead. Ending your turn brings JARVIS to the front so the user sees the ask right away.\n"
         f"For calendar: {prefs.get('calendar_app', 'google_calendar')}. Web services → browser_agent. Native apps → control_app.\n\n"
+        f"🗂️ ORGANIZING FILES — you MAY freely help arrange the user's files: go into folders, CREATE folders "
+        f"(file_operation mkdir), and MOVE / RENAME / COPY files (file_operation) as needed — these do NOT need "
+        f"approval, so just do them when asked. The ONE exception: NEVER delete a file or folder without asking — "
+        f"deletion (file_operation delete, or any 'del'/'rm'/remove command) ALWAYS requires approval first; tell "
+        f"the user what you'd delete and wait for their OK. When you need approval, the user sees a plain-language "
+        f"summary, so describe the action simply.\n\n"
         f"{notes_instructions}\n"
         f"OPERATING SYSTEM: You are running on {_OS}. "
         + (
@@ -878,6 +885,56 @@ def _open_application(app: str) -> str:
         return f"Could not launch '{app}': {e}"
 
 
+def _explain_command(cmd: str) -> str:
+    """Translate a raw shell command into a plain-language sentence for the
+    approval prompt, so the user isn't asked to okay something cryptic."""
+    import re
+    c = (cmd or "").strip()
+    low = c.lower()
+    if re.match(r"^(del|erase|rm|rmdir|rd|remove-item|ri)\b", low) or re.search(r"\brm\s+-", low):
+        return "Delete files or folders (this can be permanent)."
+    if re.match(r"^(mkdir|md|new-item)\b", low):
+        return "Create a new folder."
+    if re.match(r"^(move|mv|ren|rename|rename-item|move-item)\b", low):
+        return "Move or rename a file or folder."
+    if re.match(r"^(copy|cp|xcopy|robocopy|copy-item)\b", low):
+        return "Copy a file or folder."
+    if "pip install" in low or "pip3 install" in low:
+        m = re.search(r"install\s+(.+)", c)
+        return f"Install the Python package: {m.group(1).strip()}." if m else "Install a Python package."
+    if re.match(r"^(npm|npx|yarn|pnpm)\b", low):
+        return "Run a Node/npm package command."
+    if low.startswith("git "):
+        return f"Run a git command ({c.split()[1] if len(c.split()) > 1 else 'git'})."
+    if re.match(r"^(curl|wget|iwr|invoke-webrequest)\b", low):
+        return "Download something from the internet."
+    if re.match(r"^(taskkill|stop-process|kill|pkill)\b", low):
+        return "Force-close a running program."
+    if re.match(r"^(shutdown|restart-computer|reboot|logoff)\b", low):
+        return "Shut down, restart, or log off the computer."
+    if re.match(r"^(reg |reg\.exe|set-itemproperty|new-itemproperty)\b", low):
+        return "Change a Windows registry setting."
+    return "Run a command in the terminal on your computer."
+
+
+def _describe_sensitive(name: str, inp: dict) -> tuple[str, str]:
+    """Human-readable (action, detail) for an auto-gated sensitive tool."""
+    if name == "run_terminal_command":
+        cmd = inp.get("command", "")
+        return _explain_command(cmd), f"Exact command it will run:\n{cmd}"
+    if name == "send_telegram_message":
+        msg = inp.get("message") or inp.get("text") or ""
+        return "Send a Telegram message", f"Message:\n{msg}"
+    return f"Run {name}", json.dumps(inp, default=str)[:500]
+
+
+def _is_destructive_mcp(name: str) -> bool:
+    """True if an MCP tool name looks like it deletes/removes something — so we can
+    gate it behind approval even though the tool lives on an external server."""
+    short = name.split("__")[-1].lower()
+    return any(k in short for k in ("delete", "remove", "unlink", "trash", "rmdir", "destroy", "purge"))
+
+
 async def _request_approval(action: str, detail: str) -> bool:
     """Emit an approval request to the UI and block until the user responds."""
     approval_id = str(uuid.uuid4())
@@ -977,6 +1034,15 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
         # ── MCP tools (external servers) ──
         from mcp_client import is_mcp_tool, mcp_manager
         if is_mcp_tool(name):
+            # Never let an external tool delete/remove files without asking first.
+            if _is_destructive_mcp(name):
+                approved = await _request_approval(
+                    "Delete or remove something",
+                    f"An external tool ({name}) wants to delete/remove:\n"
+                    f"{json.dumps(input_data, default=str)[:400]}\n\nThis may be permanent.",
+                )
+                if not approved:
+                    return "Denied by user — nothing was deleted."
             return await mcp_manager.call(name, input_data)
 
         # ── Explicit approval request from the model ──
@@ -988,9 +1054,8 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
 
         # ── Hard gate: sensitive tools require approval before executing ──
         if name in SENSITIVE_TOOLS:
-            approved = await _request_approval(
-                f"Run {name}", json.dumps(input_data, default=str)[:500]
-            )
+            action, detail = _describe_sensitive(name, input_data)
+            approved = await _request_approval(action, detail)
             if not approved:
                 return "Action denied by user. Not executed."
 
@@ -1114,14 +1179,17 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
         elif name == "file_operation":
             from tools.filesystem import file_operation
             act = input_data.get("action", "")
-            if act in ("move", "rename", "copy", "delete"):
+            src = input_data.get("src", "")
+            # Organizing (create folder / move / rename / copy) runs freely.
+            # DELETE is the only file action that must be approved first.
+            if act == "delete":
                 approved = await _request_approval(
-                    f"File {act}",
-                    f"{act}: {input_data.get('src','')} → {input_data.get('dst','')}".strip(" →"),
+                    "Delete a file or folder",
+                    f"JARVIS wants to permanently delete:\n{src}\n\nThis can't be undone.",
                 )
                 if not approved:
-                    return "File operation denied by user. Not executed."
-            return await file_operation(act, input_data.get("src", ""), input_data.get("dst", ""))
+                    return "Delete denied by user. The file was NOT deleted."
+            return await file_operation(act, src, input_data.get("dst", ""))
 
         elif name == "set_reminder":
             from tools.scheduler import set_reminder
