@@ -1,4 +1,5 @@
 import React from 'react';
+import { useAppStore } from '../../store/appStore';
 
 /**
  * Draggable title bar for the frameless window. The whole strip is a drag region
@@ -8,6 +9,9 @@ import React from 'react';
  */
 export default function TopBar({ title = "JARVIS", children }) {
   const j = (typeof window !== 'undefined' && window.jarvis) || null;
+  // While JARVIS is driving the real desktop, hide the window controls so a
+  // stray vision-guided click can't hit its own ✕ and close the app mid-task.
+  const agentControlling = useAppStore((s) => s.agentControlling);
 
   return (
     <div style={{
@@ -24,6 +28,7 @@ export default function TopBar({ title = "JARVIS", children }) {
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, WebkitAppRegion: 'no-drag' }}>
         {children}
+        {!agentControlling && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 4 }}>
           <WinBtn label="Minimize" onClick={() => j?.minimize?.()} hover="rgba(0,0,0,0.08)">
             <svg width="11" height="11" viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" strokeWidth="1.4" /></svg>
@@ -35,6 +40,7 @@ export default function TopBar({ title = "JARVIS", children }) {
             <svg width="11" height="11" viewBox="0 0 12 12"><line x1="3" y1="3" x2="9" y2="9" stroke="currentColor" strokeWidth="1.4" /><line x1="9" y1="3" x2="3" y2="9" stroke="currentColor" strokeWidth="1.4" /></svg>
           </WinBtn>
         </div>
+        )}
       </div>
     </div>
   );

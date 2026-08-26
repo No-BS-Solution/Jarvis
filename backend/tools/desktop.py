@@ -151,11 +151,15 @@ def _capture_scaled() -> tuple[str, int, int]:
 
 def _resolve_xy(x, y) -> tuple[int, int]:
     """Handle the common model mistake of packing 'x, y' into the x field
-    (often duplicated into y too). If x is a combined string, split it."""
+    (often duplicated into y too), or omitting y entirely. Raises ValueError with
+    a clear message if coordinates can't be resolved."""
+    # x carries both coords ("622, 373")?
     if isinstance(x, str) and "," in x:
         parts = [p.strip() for p in x.split(",") if p.strip() != ""]
         if len(parts) >= 2:
             return _num(parts[0]), _num(parts[1])
+    if x is None or y is None or (isinstance(y, str) and not y.strip()):
+        raise ValueError("click/scroll need both x and y as numbers within the screenshot (e.g. x=622, y=373).")
     return _num(x), _num(y)
 
 
@@ -184,7 +188,7 @@ async def execute_desktop_tool(name: str, inputs: dict) -> str | dict:
 
     try:
         if name == "click":
-            sx, sy = _to_screen(inputs["x"], inputs["y"])
+            sx, sy = _to_screen(inputs.get("x"), inputs.get("y"))
             btn = inputs.get("button", "left")
             if btn == "double":
                 pyautogui.doubleClick(sx, sy)
@@ -208,7 +212,7 @@ async def execute_desktop_tool(name: str, inputs: dict) -> str | dict:
             return f"Pressed: {' + '.join(keys)}"
 
         if name == "scroll":
-            sx, sy = _to_screen(inputs["x"], inputs["y"])
+            sx, sy = _to_screen(inputs.get("x"), inputs.get("y"))
             clicks = int(inputs.get("clicks", -3))
             pyautogui.scroll(clicks * 120, x=sx, y=sy)
             return f"Scrolled {clicks} at ({sx}, {sy})"
