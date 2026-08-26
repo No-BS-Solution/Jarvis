@@ -83,6 +83,7 @@ class MsgType(str, Enum):
     STOP_TTS = "stop_tts"             # interrupt TTS playback (barge-in)
     ERROR = "error"
     STATUS = "status"                  # system status updates
+    FLEET_UPDATE = "fleet_update"      # background-agent roster changed
 
 
 # ── Connection Manager ────────────────────────────────────────
@@ -327,6 +328,14 @@ async def lifespan(app: FastAPI):
                 pass
 
         get_fleet().set_deliver(_deliver_fleet)
+
+        async def _fleet_changed(agents: list):
+            try:
+                await manager.broadcast(MsgType.FLEET_UPDATE, {"agents": agents})
+            except Exception:
+                pass
+
+        get_fleet().set_on_change(_fleet_changed)
         log.info(f"🤖 Fleet ready — up to {get_fleet().max_concurrent} background agents at once")
     except Exception as e:
         log.warning(f"Fleet not initialised: {e}")

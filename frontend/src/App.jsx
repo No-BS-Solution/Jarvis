@@ -8,6 +8,7 @@ import IconRail from './components/os/IconRail';
 import TopBar from './components/os/TopBar';
 import WorkflowProposal from './components/os/WorkflowProposal';
 import ChatDock from './components/os/ChatDock';
+import FleetIndicator from './components/os/FleetIndicator';
 import TeachingOverlay from './components/workflows/TeachingOverlay';
 import AmbiguityModal from './components/monitoring/AmbiguityModal';
 import ApprovalModal from './components/monitoring/ApprovalModal';
@@ -71,6 +72,9 @@ export default function App() {
       <IconRail />
 
       <ChatDock />
+
+      {/* background-agent fleet indicator (bottom-left) */}
+      <FleetIndicator />
 
       {/* help */}
       <button title="Help" style={{

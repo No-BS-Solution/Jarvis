@@ -83,6 +83,10 @@ export const api = {
   stopMeeting: () => req('/api/meetings/stop', { method: 'POST' }),
   listMeetings: () => req('/api/meetings'),
 
+  // Background-agent fleet
+  getFleet: () => req('/api/fleet'),
+  cancelAgent: (id) => req(`/api/fleet/${id}/cancel`, { method: 'POST' }),
+
   // Credentials
   listCredentials: (workerId) => req(`/api/workers/${workerId}/credentials`),
   saveCredential: (workerId, body) =>
