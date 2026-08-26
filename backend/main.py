@@ -311,6 +311,26 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning(f"Proactive agents not scheduled: {e}")
 
+    # Agent fleet — background agents deliver their results to Telegram + desktop.
+    try:
+        from fleet import get_fleet
+
+        async def _deliver_fleet(text: str):
+            try:
+                from clients.telegram_client import send_telegram_message
+                await send_telegram_message(text)
+            except Exception:
+                pass
+            try:
+                await manager.broadcast(MsgType.RESPONSE_DONE, {"text": text})
+            except Exception:
+                pass
+
+        get_fleet().set_deliver(_deliver_fleet)
+        log.info(f"🤖 Fleet ready — up to {get_fleet().max_concurrent} background agents at once")
+    except Exception as e:
+        log.warning(f"Fleet not initialised: {e}")
+
     # Bridge the worker/run event bus onto all connected desktop WebSocket clients.
     async def _bus_to_ws(event: dict):
         payload = json.dumps({"type": event.get("type", "event"), "data": event, "ts": _now()})

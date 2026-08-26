@@ -16,12 +16,22 @@ time — they'd fight over the cursor and focus. So JARVIS runs on two lanes:
 
 `run_tool` wraps a single tool coroutine on the correct lane. Callers decide
 per-tool which lane to use via `is_exclusive`.
+
+DESKTOP TARGETS
+---------------
+There is one physical desktop today, but a "fleet" of agents may eventually each
+drive their OWN desktop (a Windows Sandbox, a VM, or a second user session). So
+the desktop lock is keyed by a TARGET name (default "main"). Two agents on the
+SAME target serialize (they'd fight over one screen); two agents on DIFFERENT
+targets run their GUI actions in PARALLEL. Until real sandbox targets exist every
+agent uses "main", so behaviour is unchanged — but the fleet can grow into true
+parallel GUI without touching any tool code.
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import Awaitable, Callable, TypeVar
+from typing import Any, Awaitable, Callable, TypeVar
 
 from tools.desktop import DESKTOP_TOOL_NAMES
 
@@ -30,21 +40,38 @@ T = TypeVar("T")
 # How many API/text tool calls may run concurrently.
 API_CONCURRENCY = 4
 
+# The default desktop target — the one real screen this machine has.
+DEFAULT_TARGET = "main"
+
 # asyncio primitives are bound to the event loop that first uses them. In
 # production there's a single long-lived loop, but tests (and any loop restart)
-# create new loops — so we lazily create ONE lock + semaphore PER loop. Within a
-# given loop this still means a single desktop lock shared by the chat brain and
-# every worker (one physical screen).
-_per_loop: "dict[Any, tuple[asyncio.Lock, asyncio.Semaphore]]" = {}
+# create new loops — so we lazily create the lanes PER loop. Each loop holds one
+# shared API semaphore (parallel, capped) plus a dict of desktop locks keyed by
+# target name (one lock per screen).
+_per_loop: "dict[Any, dict[str, Any]]" = {}
 
 
-def _lane_primitives() -> tuple[asyncio.Lock, asyncio.Semaphore]:
+def _loop_lanes() -> dict:
     loop = asyncio.get_event_loop()
-    prim = _per_loop.get(loop)
-    if prim is None:
-        prim = (asyncio.Lock(), asyncio.Semaphore(API_CONCURRENCY))
-        _per_loop[loop] = prim
-    return prim
+    lanes = _per_loop.get(loop)
+    if lanes is None:
+        lanes = {"api": asyncio.Semaphore(API_CONCURRENCY), "desktops": {}}
+        _per_loop[loop] = lanes
+    return lanes
+
+
+def _desktop_lock(target: str) -> asyncio.Lock:
+    desktops = _loop_lanes()["desktops"]
+    lock = desktops.get(target)
+    if lock is None:
+        lock = asyncio.Lock()
+        desktops[target] = lock
+    return lock
+
+
+def _lane_primitives(target: str = DEFAULT_TARGET) -> tuple[asyncio.Lock, asyncio.Semaphore]:
+    """Return (desktop_lock_for_target, shared_api_semaphore) for this loop."""
+    return _desktop_lock(target), _loop_lanes()["api"]
 
 # Tools that must never overlap another desktop action. This is the low-level
 # control set plus every higher-level tool that clicks / types / changes focus /
@@ -71,15 +98,22 @@ def is_exclusive(tool_name: str) -> bool:
     return tool_name in EXCLUSIVE_TOOLS
 
 
-async def run_tool(tool_name: str, coro_factory: Callable[[], Awaitable[T]]) -> T:
+async def run_tool(
+    tool_name: str,
+    coro_factory: Callable[[], Awaitable[T]],
+    target: str = DEFAULT_TARGET,
+) -> T:
     """
     Run one tool coroutine on the lane appropriate to `tool_name`.
 
     `coro_factory` is a zero-arg callable returning the awaitable, so the
     coroutine is only created once we hold the lane (avoids "coroutine was never
     awaited" warnings if we ever short-circuit).
+
+    `target` selects WHICH desktop the action belongs to. Desktop tools serialize
+    per-target; API tools always share the one parallel semaphore.
     """
-    desktop_lock, api_semaphore = _lane_primitives()
+    desktop_lock, api_semaphore = _lane_primitives(target)
     if is_exclusive(tool_name):
         async with desktop_lock:
             return await coro_factory()

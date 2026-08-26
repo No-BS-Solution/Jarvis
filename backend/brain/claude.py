@@ -585,6 +585,34 @@ TOOLS: list[dict] = [
             "required": ["app"],
         },
     },
+    {
+        "name": "spawn_background_task",
+        "description": (
+            "Hand off a self-contained task to a BACKGROUND agent that runs on its own, in PARALLEL, while you keep "
+            "talking to the user. Use this when the user gives you several independent errands at once, or asks for "
+            "something long-running (research, drafting, digesting many emails) that shouldn't block the chat. The "
+            "background agent has the same tools and the same approval gates, and its result is delivered to the "
+            "user automatically when it finishes. Give ONE clear, self-contained instruction per call — the agent "
+            "has no chat history. Spawn several for several errands. Do NOT use it for a quick single step you can "
+            "just do inline, and do NOT spawn one for anything you're mid-way through yourself."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "One complete, standalone instruction for the background agent."},
+            },
+            "required": ["task"],
+        },
+    },
+    {
+        "name": "list_background_tasks",
+        "description": (
+            "Show the status of background agents you've spawned (running / done / failed, elapsed time, cost, and "
+            "the result of finished ones). Use this when the user asks what you're working on or how the background "
+            "tasks are going."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
 ]
 
 # Give the chat assistant the same cross-platform PC-control primitives the
@@ -687,6 +715,14 @@ def _build_system_prompt() -> str:
         f"when one genuinely needs another's output first. EXCEPTION: never batch desktop/GUI control actions "
         f"(click, type_text, ui_click, open_application, browser_agent…) — those drive the one physical screen and "
         f"must happen one at a time, in order.\n\n"
+        f"🤖 BACKGROUND AGENTS (the fleet): for LONGER independent errands — not just parallel lookups — hand each "
+        f"off with spawn_background_task so it runs on its own while you keep talking to the user. Use it when the "
+        f"user gives you several separate multi-step jobs at once ('research X, draft a reply to Y, and dig through "
+        f"my unread mail'), or one long job that shouldn't freeze the chat. Give ONE complete, self-contained "
+        f"instruction per call (the agent has no chat history); spawn several for several jobs. Each finishes on its "
+        f"own and its result is delivered to the user — you don't wait. Use list_background_tasks when the user asks "
+        f"what's running. Do NOT use the fleet for a quick single lookup (just do that inline in parallel), and "
+        f"NEVER spawn an agent for something you're already in the middle of doing yourself.\n\n"
         f"SMART TOOL ROUTING — THINK BEFORE USING THE BROWSER:\n"
         f"  1. YOUR OWN KNOWLEDGE (no tool): facts, math, conversions, advice, recipes → just answer.\n"
         f"  2. get_weather: ANY weather/temperature/forecast question. NEVER use browser for weather.\n"
@@ -1036,6 +1072,19 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
             from tools.win_control import list_windows
             return list_windows()
 
+        elif name == "spawn_background_task":
+            from fleet import get_fleet
+            aid = get_fleet().spawn(input_data["task"])
+            if aid is None:
+                return ("Could not spawn — the fleet is at capacity (too many background agents already "
+                        "running). Wait for one to finish, or do this task inline instead.")
+            return (f"Spawned background agent {aid}. It's running in parallel now; I'll deliver the result "
+                    f"here and on Telegram when it's done. Meanwhile I'm free to keep helping you.")
+
+        elif name == "list_background_tasks":
+            from fleet import get_fleet
+            return get_fleet().status_text()
+
         elif name == "ui_focus":
             from tools.win_control import ui_focus
             return ui_focus(input_data.get("window", ""))
@@ -1253,6 +1302,11 @@ class ClaudeBrain:
             active_tools = TOOLS + mcp_manager.tool_defs()
         except Exception:
             active_tools = TOOLS
+
+        # A background agent must NOT spawn more background agents (runaway fan-out).
+        # Only the interactive chat can dispatch to the fleet.
+        if source == "background":
+            active_tools = [t for t in active_tools if t["name"] != "spawn_background_task"]
 
         guard = ToolGuard()   # no-progress circuit breaker for this turn
         halt_reason = ""

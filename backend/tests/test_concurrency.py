@@ -79,3 +79,32 @@ async def test_mixed_lanes_overlap():
     )
     wall = time.perf_counter() - t0
     assert wall < 0.28, f"expected overlap across lanes, took {wall:.3f}s"
+
+
+async def test_same_target_serializes():
+    """Two desktop tools on the SAME target share one lock → serialize."""
+    timeline = []
+    t0 = time.perf_counter()
+    await asyncio.gather(
+        run_tool("click", lambda: _timed("a", timeline), target="main"),
+        run_tool("ui_click", lambda: _timed("b", timeline), target="main"),
+    )
+    wall = time.perf_counter() - t0
+    assert wall >= 0.28, f"expected serialized on one target, took {wall:.3f}s"
+
+
+async def test_different_targets_run_in_parallel():
+    """Desktop tools on DIFFERENT targets (e.g. main screen vs a sandbox) hold
+    separate locks → their GUI actions overlap. This is the fleet foundation."""
+    timeline = []
+    t0 = time.perf_counter()
+    await asyncio.gather(
+        run_tool("click", lambda: _timed("main", timeline), target="main"),
+        run_tool("click", lambda: _timed("sandbox", timeline), target="sandbox-1"),
+    )
+    wall = time.perf_counter() - t0
+    assert wall < 0.28, f"expected parallel across targets, took {wall:.3f}s"
+    # Overlap: both started before either ended.
+    starts = [t for k, _, t in timeline if k == "start"]
+    ends = [t for k, _, t in timeline if k == "end"]
+    assert max(starts) < min(ends)
