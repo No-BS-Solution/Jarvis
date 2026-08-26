@@ -161,12 +161,17 @@ async def get_emails(limit: int = 10, sender: Optional[str] = None) -> str:
     # address. UI accounts win. This is the reliable path — IMAP reads truly-unread
     # mail across every account, no screenshots or step-by-step needed.
     accounts = list(cfg.EMAIL_ACCOUNTS)
+    no_password = []   # accounts registered in Settings but missing a usable password
     try:
         from tools.email_accounts import accounts_for_reading
         seen = {a.get("user", "").lower() for a in accounts}
         for a in accounts_for_reading():
-            if a.get("user", "").lower() not in seen and a.get("password"):
+            if a.get("user", "").lower() in seen:
+                continue
+            if a.get("password"):
                 accounts.append(a)
+            else:
+                no_password.append(a.get("label") or a.get("user") or "account")
     except Exception as e:
         log.debug(f"stored email accounts unavailable: {e}")
 
@@ -178,6 +183,20 @@ async def get_emails(limit: int = 10, sender: Optional[str] = None) -> str:
             body = await asyncio.to_thread(_imap_fetch_account, a, limit, sender)
             parts.append(f"===== INBOX: {label} ({a.get('user','')}) =====\n{body}")
         return "\n\n".join(parts)
+
+    # Accounts ARE registered but none has a saved password → IMAP can't run. Say
+    # so precisely (this is the usual cause of "why did it open the browser?"),
+    # rather than silently falling back to a screenshot read.
+    if no_password:
+        who = ", ".join(no_password)
+        log.info(f"📧 Registered accounts without a saved password: {who}")
+        return (
+            f"EMAIL_NEEDS_PASSWORD: These mailboxes are added in Settings but have NO saved password so I can't "
+            f"read them over IMAP: {who}. Gmail/Outlook need an APP PASSWORD (not the normal login password), with "
+            f"2-Step Verification enabled. Ask the user to open Settings → Email accounts and paste an App Password "
+            f"for each one, then I'll read all mail instantly and headlessly — no browser needed. Do NOT open a "
+            f"browser to work around this; just relay this to the user in one short line."
+        )
 
     # Neither IMAP nor Gmail OAuth configured → do NOT fake data. Tell the agent
     # to read the user's REAL, already-logged-in mail via the browser (no password).
