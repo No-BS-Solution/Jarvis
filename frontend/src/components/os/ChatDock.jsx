@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useWebSocket } from '../../hooks/useWebSocket';
 import { useAppStore } from '../../store/appStore';
+import { api } from '../../api';
 import ActivityTrace from './ActivityTrace';
 
 /**
@@ -35,9 +36,13 @@ const CHALLENGES = [
  * expands into a large glass panel filling the whole center area.
  */
 export default function ChatDock() {
-  const { state, response, toolCalls, messages, send } = useWebSocket('ws://localhost:8000/ws', { loadHistory: false });
+  const { state, response, toolCalls, messages, send, loadMessages, clearMessages } =
+    useWebSocket('ws://localhost:8000/ws', { loadHistory: true });
   const chatActive = useAppStore((s) => s.chatActive);
   const setChatActive = useAppStore((s) => s.setChatActive);
+  const setChatHistoryOpen = useAppStore((s) => s.setChatHistoryOpen);
+  const chatCommand = useAppStore((s) => s.chatCommand);
+  const clearChatCommand = useAppStore((s) => s.clearChatCommand);
   const [value, setValue] = React.useState('');
   const [showTests, setShowTests] = React.useState(false);
   const scrollRef = useRef(null);
@@ -91,6 +96,27 @@ export default function ChatDock() {
 
   const stop = () => send({ type: 'cancel' });
 
+  // Commands from the history panel: open a past chat (load it) or start a new one.
+  useEffect(() => {
+    if (!chatCommand) return;
+    if (chatCommand.type === 'open' && chatCommand.id) {
+      api.openChat(chatCommand.id)
+        .then((res) => { loadMessages(res.messages || []); setChatActive(true); })
+        .catch(() => {})
+        .finally(() => clearChatCommand());
+    } else if (chatCommand.type === 'new') {
+      api.newChat().catch(() => {}).finally(() => { clearMessages(); setChatActive(false); clearChatCommand(); });
+    } else {
+      clearChatCommand();
+    }
+  }, [chatCommand, loadMessages, clearMessages, setChatActive, clearChatCommand]);
+
+  const doNewChat = async () => {
+    try { await api.newChat(); } catch { /* noop */ }
+    clearMessages();
+    setChatActive(false);
+  };
+
   const submit = () => {
     const t = value.trim();
     if (!t) return;
@@ -115,6 +141,24 @@ export default function ChatDock() {
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--ok)' }} />
             <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>Apprentice</span>
             <span style={{ flex: 1 }} />
+            <button onClick={doNewChat} title="Start a new chat"
+              className="glass-hoverable"
+              style={{
+                height: 30, padding: '0 12px', borderRadius: 8, cursor: 'pointer', marginRight: 6,
+                border: '1px solid var(--glass-border)', background: 'var(--glass-strong)',
+                color: 'var(--ink)', fontSize: 12.5, fontWeight: 600,
+              }}>
+              ＋ New
+            </button>
+            <button onClick={() => setChatHistoryOpen(true)} title="Chat history"
+              className="glass-hoverable"
+              style={{
+                height: 30, padding: '0 12px', borderRadius: 8, cursor: 'pointer', marginRight: 6,
+                border: '1px solid var(--glass-border)', background: 'var(--glass-strong)',
+                color: 'var(--ink)', fontSize: 12.5, fontWeight: 600,
+              }}>
+              🕘 History
+            </button>
             <button onClick={() => setShowTests((s) => !s)} title="Run a capability challenge"
               className="glass-hoverable"
               style={{

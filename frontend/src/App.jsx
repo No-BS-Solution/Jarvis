@@ -9,6 +9,7 @@ import TopBar from './components/os/TopBar';
 import WorkflowProposal from './components/os/WorkflowProposal';
 import ChatDock from './components/os/ChatDock';
 import FleetIndicator from './components/os/FleetIndicator';
+import ChatHistoryPanel from './components/os/ChatHistoryPanel';
 import TeachingOverlay from './components/workflows/TeachingOverlay';
 import AmbiguityModal from './components/monitoring/AmbiguityModal';
 import ApprovalModal from './components/monitoring/ApprovalModal';
@@ -118,6 +119,7 @@ export default function App() {
       <WorkflowProposal />
       <NotesPanel />
       <SettingsPanel />
+      <ChatHistoryPanel />
     </div>
   );
 }

@@ -87,6 +87,14 @@ export const api = {
   getFleet: () => req('/api/fleet'),
   cancelAgent: (id) => req(`/api/fleet/${id}/cancel`, { method: 'POST' }),
 
+  // Chat sessions (history)
+  listChats: () => req('/api/chats'),
+  getChat: (id) => req(`/api/chats/${id}`),
+  newChat: () => req('/api/chats', { method: 'POST' }),
+  openChat: (id) => req(`/api/chats/${id}/open`, { method: 'POST' }),
+  renameChat: (id, title) => req(`/api/chats/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
+  deleteChat: (id) => req(`/api/chats/${id}`, { method: 'DELETE' }),
+
   // Credentials
   listCredentials: (workerId) => req(`/api/workers/${workerId}/credentials`),
   saveCredential: (workerId, body) =>
