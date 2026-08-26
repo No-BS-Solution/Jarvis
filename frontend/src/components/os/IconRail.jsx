@@ -14,6 +14,7 @@ import MeetingCapture from './MeetingCapture';
 const ITEMS = [
   { key: 'brand', color: '#f5a623', ring: true, glyph: <Bolt size={18} />, title: 'Apprentice' },
   { key: 'meeting', color: '#e5484d', title: 'Capture meeting' },   // rendered specially (stateful)
+  { key: 'chats', color: '#2f9bff', glyph: <History />, title: 'Chat history' },
   { key: 'notes', color: '#2f6bff', glyph: <Doc size={17} />, title: 'Notes' },
   { key: 'settings', color: '#a259ff', glyph: <Gear size={17} />, title: 'Settings' },
   { key: 'skills', color: '#17b6a6', glyph: <Brackets />, title: 'Teach new skill' },
@@ -23,6 +24,7 @@ const ITEMS = [
 export default function IconRail() {
   const setNotesOpen = useAppStore((s) => s.setNotesOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
+  const setChatHistoryOpen = useAppStore((s) => s.setChatHistoryOpen);
   const startTeaching = useAppStore((s) => s.startTeaching);
   const railOpen = useAppStore((s) => s.railOpen);
   const toggleRail = useAppStore((s) => s.toggleRail);
@@ -33,6 +35,7 @@ export default function IconRail() {
 
   const onClick = async (key) => {
     if (key === 'notes') setNotesOpen(true);
+    else if (key === 'chats') setChatHistoryOpen(true);
     else if (key === 'settings') setSettingsOpen(true);
     else if (key === 'skills') {
       if (!apprentice) return;
@@ -134,6 +137,13 @@ function Menu() {
   return (
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
       <line x1="4" y1="7" x2="20" y2="7" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="17" x2="20" y2="17" />
+    </svg>
+  );
+}
+function History() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 3v5h5" /><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8" /><path d="M12 7v5l3 3" />
     </svg>
   );
 }

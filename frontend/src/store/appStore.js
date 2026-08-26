@@ -31,6 +31,14 @@ export const useAppStore = create((set, get) => ({
   notesOpen: false,
   setNotesOpen: (open) => set({ notesOpen: open }),
 
+  // ── Chat history panel + command bridge to ChatDock ─────
+  chatHistoryOpen: false,
+  setChatHistoryOpen: (open) => set({ chatHistoryOpen: open }),
+  // ChatDock consumes this: {type:'open', id} | {type:'new'}
+  chatCommand: null,
+  sendChatCommand: (cmd) => set({ chatCommand: { ...cmd, nonce: Date.now() } }),
+  clearChatCommand: () => set({ chatCommand: null }),
+
   // ── Chat (center) ──────────────────────────────────────
   chatActive: false,
   setChatActive: (open) => set({ chatActive: open }),

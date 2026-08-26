@@ -59,6 +59,25 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
     }
   }, []);
 
+  /* ── Load / clear the visible conversation (chat sessions) ─────── */
+  const loadMessages = useCallback((list) => {
+    setMessages((list || []).map((m) => ({
+      role: m.role === 'jarvis' ? 'jarvis' : 'user',
+      text: m.text,
+      ts: m.ts ? (new Date(m.ts).getTime() || Date.now()) : Date.now(),
+    })));
+    setResponse('');
+    setToolCalls([]);
+    pendingToolsRef.current = [];
+  }, []);
+
+  const clearMessages = useCallback(() => {
+    setMessages([]);
+    setResponse('');
+    setToolCalls([]);
+    pendingToolsRef.current = [];
+  }, []);
+
   /* ── Connect ──────────────────────────────────────── */
   const connect = useCallback(() => {
     // Bump generation — any events from older sockets will be ignored
@@ -330,6 +349,8 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
     messages,
     error,
     send,
+    loadMessages,
+    clearMessages,
     onTtsAudioRef,
     onStopTtsRef,
   };

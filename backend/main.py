@@ -30,7 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from config import cfg
 from preferences import get_preferences, set_preferences, get_schema as get_pref_schema
 from user_profile import get_profile, update_profile, learn_fact as profile_learn_fact, add_email_account as profile_add_email, add_contact as profile_add_contact, remove_fact as profile_remove_fact
-from chat_history import append as history_append, get_history
+from chat_sessions import append as history_append, get_history
 from brain.claude import ClaudeBrain as GeminiBrain
 from brain.memory import SessionMemory
 from audio.listener import WhisperListener

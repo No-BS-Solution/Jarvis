@@ -589,6 +589,23 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "search_past_chats",
+        "description": (
+            "Search ALL past chat conversations (every saved session, not just the current one) for something the "
+            "user discussed before. Use this WHENEVER the user refers to another or earlier chat — e.g. 'like we "
+            "discussed', 'in my other chat about X', 'continue what we talked about', 'what did we decide on Y'. "
+            "Returns the matching chats with their title and snippets so you can recall the context and continue "
+            "seamlessly across conversations."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keywords/topic to look for across past chats."},
+            },
+            "required": ["query"],
+        },
+    },
+    {
         "name": "spawn_background_task",
         "description": (
             "Hand off a self-contained task to a BACKGROUND agent that runs on its own, in PARALLEL, while you keep "
@@ -718,6 +735,10 @@ def _build_system_prompt() -> str:
         f"when one genuinely needs another's output first. EXCEPTION: never batch desktop/GUI control actions "
         f"(click, type_text, ui_click, open_application, browser_agent…) — those drive the one physical screen and "
         f"must happen one at a time, in order.\n\n"
+        f"🧵 CROSS-CHAT MEMORY: each conversation is its own saved chat, but you can look across ALL of them. When "
+        f"the user refers to another or earlier chat ('like we discussed', 'my other chat about X', 'continue what "
+        f"we talked about', 'what did we decide on Y'), call search_past_chats(query) to pull up that conversation "
+        f"and continue seamlessly — do NOT say you can't remember other chats.\n\n"
         f"🤖 BACKGROUND AGENTS (the fleet): for LONGER independent errands — not just parallel lookups — hand each "
         f"off with spawn_background_task so it runs on its own while you keep talking to the user. Use it when the "
         f"user gives you several separate multi-step jobs at once ('research X, draft a reply to Y, and dig through "
@@ -1139,6 +1160,18 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
         elif name == "list_windows":
             from tools.win_control import list_windows
             return list_windows()
+
+        elif name == "search_past_chats":
+            import chat_sessions as _cs
+            results = _cs.search(input_data["query"])
+            if not results:
+                return "No past chats mention that. (Only this conversation and any saved chats are searched.)"
+            blocks = []
+            for r in results:
+                when = (r.get("updated_at") or "")[:10]
+                lines = "\n".join(f"    - {s}" for s in r["snippets"])
+                blocks.append(f"• Chat \"{r['title']}\" ({when}):\n{lines}")
+            return "Found in past chats:\n\n" + "\n\n".join(blocks)
 
         elif name == "spawn_background_task":
             from fleet import get_fleet
