@@ -1,17 +1,23 @@
 import React from 'react';
 
+// Height of the frameless window's draggable top bar (see TopBar.jsx). Panels
+// open BELOW it so the window's minimize/maximize/close stay visible and this
+// panel's own ✕ never overlaps them.
+const TOPBAR_H = 40;
+
 /**
  * Full-width panel that slides in from the left. Used for Notes and Settings.
- * Click the dimmed area (or the ✕) to close.
+ * Sits under the window top bar. Click the dimmed area (or the ✕) to close.
  */
 export default function SlideOver({ open, onClose, title, icon, children }) {
   if (!open) return null;
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1800, display: 'flex' }}>
+    <div style={{ position: 'fixed', top: TOPBAR_H, left: 0, right: 0, bottom: 0, zIndex: 1500, display: 'flex' }}>
       <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: 'rgba(20,20,30,0.25)', animation: 'fadeIn var(--duration-ui) var(--ease-ui)' }} />
       <div style={{
         position: 'relative', width: '100%', height: '100%',
         background: 'rgba(255,255,255,0.82)', backdropFilter: 'blur(34px)', WebkitBackdropFilter: 'blur(34px)',
+        borderTop: '1px solid var(--glass-border)',
         display: 'flex', flexDirection: 'column',
         animation: 'slideOverIn 280ms var(--ease-ui)',
       }}>
