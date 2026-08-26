@@ -1,13 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useAppStore } from '../../store/appStore';
 import { api } from '../../api';
 import { Bolt, Doc, Gear } from '../shared/Icons';
 import MeetingCapture from './MeetingCapture';
 
 /**
- * Left vertical icon rail with a gooey (metaball) effect: a filtered layer of
- * colored blobs merges liquid-style behind a crisp layer of clickable icons.
- * The meeting-capture (record) control lives here too as a red icon.
+ * Left vertical icon rail as a SLIDE-IN drawer. Collapsed by default to a small
+ * trigger; click the trigger to pin it open, or just hover the left edge to peek
+ * it in. A gooey (metaball) layer of colored blobs merges liquid-style behind a
+ * crisp layer of clickable icons. The meeting-capture (record) control lives
+ * here too as a red icon.
  */
 const ITEMS = [
   { key: 'brand', color: '#f5a623', ring: true, glyph: <Bolt size={18} />, title: 'Apprentice' },
@@ -22,7 +24,12 @@ export default function IconRail() {
   const setNotesOpen = useAppStore((s) => s.setNotesOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const startTeaching = useAppStore((s) => s.startTeaching);
+  const railOpen = useAppStore((s) => s.railOpen);
+  const toggleRail = useAppStore((s) => s.toggleRail);
   const apprentice = useAppStore((s) => s.workers.find((w) => w.id === s.selectedWorkerId) || s.workers[0] || null);
+
+  const [hover, setHover] = useState(false);
+  const open = railOpen || hover;   // pinned OR peeked
 
   const onClick = async (key) => {
     if (key === 'notes') setNotesOpen(true);
@@ -36,50 +43,100 @@ export default function IconRail() {
   };
 
   return (
-    <div style={{ position: 'relative', width: 64, flexShrink: 0, height: '100%', animation: 'railIn 300ms var(--ease-ui)' }}>
-      {/* Layer A — gooey blobs */}
-      <div style={{
-        position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
-        alignItems: 'center', gap: 14, paddingTop: 20, filter: 'url(#goo)',
-        pointerEvents: 'none',
-      }}>
-        {ITEMS.map((it, i) => (
-          <span key={it.key} style={{
-            width: 40, height: 40, borderRadius: '50%', background: it.color,
-            animation: `gooFloat ${2.6 + i * 0.25}s ease-in-out ${i * 0.15}s infinite`,
-          }} />
-        ))}
-      </div>
+    <>
+      {/* far-left hover hot-zone so the drawer peeks in when you reach for it */}
+      <div
+        onMouseEnter={() => setHover(true)}
+        style={{ position: 'fixed', left: 0, top: 48, width: 14, height: 'calc(100vh - 90px)', zIndex: 40 }}
+      />
 
-      {/* Layer B — crisp clickable icons */}
-      <div style={{
-        position: 'relative', display: 'flex', flexDirection: 'column',
-        alignItems: 'center', gap: 14, paddingTop: 20,
-      }}>
-        {ITEMS.map((it) => (
-          it.key === 'meeting' ? (
-            <MeetingCapture key={it.key} />
-          ) : (
-            <button key={it.key} onClick={() => onClick(it.key)} title={it.title}
-              className="glass-hoverable"
-              style={{
-                width: 40, height: 40, borderRadius: '50%', border: 'none', cursor: 'pointer',
-                background: 'transparent', color: '#fff', lineHeight: 0,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                boxShadow: it.ring ? '0 0 0 2px rgba(255,255,255,0.7)' : 'none',
-              }}>
-              {/* wrap glyph so the SVG vector is perfectly centered in the circle */}
-              <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 0 }}>
-                {it.glyph}
-              </span>
-            </button>
-          )
-        ))}
+      {/* trigger — always visible; click to pin the drawer open/closed */}
+      <button
+        onClick={toggleRail}
+        onMouseEnter={() => setHover(true)}
+        title={railOpen ? 'Hide menu' : 'Show menu'}
+        className="glass-hoverable"
+        style={{
+          position: 'fixed', left: 12, top: 56, zIndex: 60,
+          width: 34, height: 34, borderRadius: 10, cursor: 'pointer',
+          border: '1px solid var(--glass-border)', background: 'var(--glass-strong)',
+          color: 'var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+          boxShadow: 'var(--glass-shadow)', backdropFilter: 'blur(18px)',
+          transition: 'opacity var(--duration-ui) var(--ease-ui)',
+          opacity: open ? 0 : 1, pointerEvents: open ? 'none' : 'auto',
+        }}>
+        <Menu />
+      </button>
+
+      {/* the drawer itself */}
+      <div
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        style={{
+          position: 'fixed', left: 0, top: 48, height: 'calc(100vh - 90px)', width: 72, zIndex: 55,
+          transform: open ? 'translateX(0)' : 'translateX(-84px)',
+          opacity: open ? 1 : 0,
+          transition: 'transform 280ms var(--ease-ui), opacity 220ms var(--ease-ui)',
+          pointerEvents: open ? 'auto' : 'none',
+        }}>
+        <div style={{
+          position: 'relative', width: 72, height: '100%',
+          background: 'var(--glass)', borderRight: '1px solid var(--glass-border)',
+          borderTopRightRadius: 18, borderBottomRightRadius: 18,
+          backdropFilter: 'blur(20px)', boxShadow: 'var(--glass-shadow)',
+        }}>
+          {/* Layer A — gooey blobs */}
+          <div style={{
+            position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
+            alignItems: 'center', gap: 14, paddingTop: 20, filter: 'url(#goo)',
+            pointerEvents: 'none',
+          }}>
+            {ITEMS.map((it, i) => (
+              <span key={it.key} style={{
+                width: 40, height: 40, borderRadius: '50%', background: it.color,
+                animation: `gooFloat ${2.6 + i * 0.25}s ease-in-out ${i * 0.15}s infinite`,
+              }} />
+            ))}
+          </div>
+
+          {/* Layer B — crisp clickable icons */}
+          <div style={{
+            position: 'relative', display: 'flex', flexDirection: 'column',
+            alignItems: 'center', gap: 14, paddingTop: 20,
+          }}>
+            {ITEMS.map((it) => (
+              it.key === 'meeting' ? (
+                <MeetingCapture key={it.key} />
+              ) : (
+                <button key={it.key} onClick={() => onClick(it.key)} title={it.title}
+                  className="glass-hoverable"
+                  style={{
+                    width: 40, height: 40, borderRadius: '50%', border: 'none', cursor: 'pointer',
+                    background: 'transparent', color: '#fff', lineHeight: 0,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    boxShadow: it.ring ? '0 0 0 2px rgba(255,255,255,0.7)' : 'none',
+                  }}>
+                  {/* wrap glyph so the SVG vector is perfectly centered in the circle */}
+                  <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 0 }}>
+                    {it.glyph}
+                  </span>
+                </button>
+              )
+            ))}
+          </div>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
+function Menu() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <line x1="4" y1="7" x2="20" y2="7" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="4" y1="17" x2="20" y2="17" />
+    </svg>
+  );
+}
 function Brackets() {
   return (
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

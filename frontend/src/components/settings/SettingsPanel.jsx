@@ -4,6 +4,7 @@ import { Gear } from '../shared/Icons';
 import { useAppStore } from '../../store/appStore';
 import { api } from '../../api';
 import EmailAccounts from './EmailAccounts';
+import WallpaperPicker from './WallpaperPicker';
 
 /**
  * Working settings — default-app preferences. Slides in full-width from the left.
@@ -67,6 +68,8 @@ export default function SettingsPanel() {
             </select>
           </div>
         ))}
+
+        <WallpaperPicker />
 
         <EmailAccounts />
       </div>
