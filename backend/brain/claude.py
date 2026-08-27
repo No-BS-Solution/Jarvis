@@ -1258,6 +1258,9 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
         elif name == "add_task":
             import tasks_store
             t = tasks_store.add_task(input_data.get("text", ""))
+            if t:
+                try: await bus.emit({"type": "tasks_update"})
+                except Exception: pass
             return f"Added to your todo list: {t['text']}" if t else "Nothing to add."
 
         elif name == "list_tasks":
@@ -1268,6 +1271,9 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
         elif name == "complete_task":
             import tasks_store
             t = tasks_store.complete_task(input_data.get("task", ""))
+            if t:
+                try: await bus.emit({"type": "tasks_update"})
+                except Exception: pass
             return f"Marked done: {t['text']}" if t else "Couldn't find a matching open task."
 
         elif name == "spawn_background_task":

@@ -14,6 +14,7 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
   const setPendingProposal = useAppStore((s) => s.setPendingProposal);
   const setFleetAgents = useAppStore((s) => s.setFleetAgents);
   const setMeetingRecordPrompt = useAppStore((s) => s.setMeetingRecordPrompt);
+  const bumpTasks = useAppStore((s) => s.bumpTasks);
   const setToast = useAppStore((s) => s.setToast);
   const wsRef = useRef(null);
   const cbRef = useRef(onRunComplete);
@@ -78,6 +79,9 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
               try { window.jarvis.notify?.({ title: 'JARVIS reminder', body: (data.text || '').slice(0, 200) }); } catch { /* noop */ }
             }
             break;
+          case 'tasks_update':
+            bumpTasks();
+            break;
           case 'meeting_record_prompt':
             setMeetingRecordPrompt({ title: data.title || 'Meeting' });
             if (typeof window !== 'undefined' && window.jarvis) {
@@ -113,5 +117,5 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
       clearTimeout(reconnect);
       try { wsRef.current?.close(); } catch { /* noop */ }
     };
-  }, [url, updateWorkerStatus, setPendingAmbiguity, setPendingApproval, clearApprovalById, setPendingProposal, setFleetAgents, setMeetingRecordPrompt, setToast]);
+  }, [url, updateWorkerStatus, setPendingAmbiguity, setPendingApproval, clearApprovalById, setPendingProposal, setFleetAgents, setMeetingRecordPrompt, bumpTasks, setToast]);
 }

@@ -35,6 +35,12 @@ export const useAppStore = create((set, get) => ({
   notesOpen: false,
   setNotesOpen: (open) => set({ notesOpen: open }),
 
+  // ── Tasks panel (todo list) ────────────────────────────
+  tasksOpen: false,
+  setTasksOpen: (open) => set({ tasksOpen: open }),
+  tasksVersion: 0, // bumped on a tasks_update event so an open panel refetches
+  bumpTasks: () => set((s) => ({ tasksVersion: s.tasksVersion + 1 })),
+
   // ── Chat history panel + command bridge to ChatDock ─────
   chatHistoryOpen: false,
   setChatHistoryOpen: (open) => set({ chatHistoryOpen: open }),

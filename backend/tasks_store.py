@@ -75,6 +75,26 @@ def complete_task(id_or_text: str) -> "dict | None":
     return hit
 
 
+def delete_task(task_id: str) -> bool:
+    tasks = _load()
+    kept = [t for t in tasks if t["id"] != task_id]
+    if len(kept) == len(tasks):
+        return False
+    _save(kept)
+    return True
+
+
+def reopen_task(task_id: str) -> "dict | None":
+    tasks = _load()
+    for t in tasks:
+        if t["id"] == task_id:
+            t["done"] = False
+            t["done_at"] = None
+            _save(tasks)
+            return t
+    return None
+
+
 def clear_done() -> int:
     tasks = _load()
     kept = [t for t in tasks if not t.get("done")]
