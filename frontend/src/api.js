@@ -87,6 +87,13 @@ export const api = {
   getFleet: () => req('/api/fleet'),
   cancelAgent: (id) => req(`/api/fleet/${id}/cancel`, { method: 'POST' }),
 
+  // Tasks (todo list)
+  listTasks: () => req('/api/tasks'),
+  addTask: (text) => req('/api/tasks', { method: 'POST', body: JSON.stringify({ text }) }),
+  completeTask: (id) => req(`/api/tasks/${id}/complete`, { method: 'POST' }),
+  reopenTask: (id) => req(`/api/tasks/${id}/reopen`, { method: 'POST' }),
+  deleteTask: (id) => req(`/api/tasks/${id}`, { method: 'DELETE' }),
+
   // Chat sessions (history)
   listChats: () => req('/api/chats'),
   getChat: (id) => req(`/api/chats/${id}`),

@@ -1,0 +1,127 @@
+import React, { useEffect, useState } from 'react';
+import SlideOver from './SlideOver';
+import { useAppStore } from '../../store/appStore';
+import { api } from '../../api';
+
+/**
+ * Things-to-do list. Open tasks with a checkbox to complete, an input to add, and
+ * a collapsed "Done" section. JARVIS adds tasks too (via chat / meeting action
+ * items) and the afternoon check-in reads the open ones; this panel refreshes
+ * live when the backend fires a tasks_update.
+ */
+export default function TasksPanel() {
+  const open = useAppStore((s) => s.tasksOpen);
+  const setOpen = useAppStore((s) => s.setTasksOpen);
+  const tasksVersion = useAppStore((s) => s.tasksVersion);
+  const [tasks, setTasks] = useState([]);
+  const [text, setText] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const refresh = () => {
+    setLoading(true);
+    api.listTasks()
+      .then((r) => setTasks(r.tasks || []))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  };
+
+  // Refresh when opened and whenever the backend signals a change.
+  useEffect(() => { if (open) refresh(); }, [open, tasksVersion]);
+
+  const add = async () => {
+    const t = text.trim();
+    if (!t) return;
+    setText('');
+    try { await api.addTask(t); } catch { /* noop */ }
+    refresh();
+  };
+  const complete = async (id) => { try { await api.completeTask(id); } catch { /* noop */ } refresh(); };
+  const reopen = async (id) => { try { await api.reopenTask(id); } catch { /* noop */ } refresh(); };
+  const del = async (id) => { try { await api.deleteTask(id); } catch { /* noop */ } refresh(); };
+
+  const openTasks = tasks.filter((t) => !t.done);
+  const doneTasks = tasks.filter((t) => t.done);
+
+  return (
+    <SlideOver open={open} onClose={() => setOpen(false)} title="To-do"
+      icon={<span style={{ color: 'var(--os-accent)', display: 'flex' }}><CheckIcon /></span>}>
+      <div style={{ maxWidth: 620, margin: '0 auto' }}>
+        {/* add */}
+        <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+          <input value={text} onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') add(); }}
+            placeholder="Add a task and press Enter…"
+            style={{
+              flex: 1, height: 40, padding: '0 14px', borderRadius: 10, fontSize: 14,
+              border: '1px solid var(--glass-border)', background: 'rgba(255,255,255,0.9)',
+              color: 'var(--ink)', outline: 'none',
+            }} />
+          <button onClick={add} disabled={!text.trim()}
+            style={{
+              height: 40, padding: '0 16px', borderRadius: 10, border: 'none',
+              cursor: text.trim() ? 'pointer' : 'default', fontSize: 14, fontWeight: 700, color: '#fff',
+              background: text.trim() ? 'var(--os-accent)' : 'rgba(120,120,130,0.25)',
+            }}>Add</button>
+        </div>
+
+        {loading && tasks.length === 0 && <div style={{ color: 'var(--ink-3)', fontSize: 13 }}>Loading…</div>}
+
+        {/* open tasks */}
+        {openTasks.length === 0 && !loading && (
+          <div style={{ color: 'var(--ink-3)', fontSize: 13, marginBottom: 10 }}>
+            Nothing to do 🎉 — add something above, or just tell JARVIS "remind me to…".
+          </div>
+        )}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {openTasks.map((t) => (
+            <div key={t.id} className="glass-hoverable"
+              style={{
+                display: 'flex', alignItems: 'center', gap: 12, padding: '11px 14px',
+                background: 'var(--glass-strong)', border: '1px solid var(--glass-border)', borderRadius: 12,
+              }}>
+              <button onClick={() => complete(t.id)} title="Mark done"
+                style={{
+                  width: 22, height: 22, borderRadius: 6, flexShrink: 0, cursor: 'pointer',
+                  border: '2px solid var(--os-accent)', background: 'transparent',
+                }} />
+              <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: 'var(--ink)' }}>{t.text}</span>
+              <button onClick={() => del(t.id)} title="Delete"
+                style={{ width: 26, height: 26, borderRadius: 7, cursor: 'pointer', flexShrink: 0,
+                  border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 13, lineHeight: 0 }}>✕</button>
+            </div>
+          ))}
+        </div>
+
+        {/* done */}
+        {doneTasks.length > 0 && (
+          <>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-3)', margin: '20px 2px 8px', textTransform: 'uppercase', letterSpacing: 0.3 }}>
+              Done ({doneTasks.length})
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {doneTasks.map((t) => (
+                <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '9px 14px', opacity: 0.7 }}>
+                  <button onClick={() => reopen(t.id)} title="Reopen"
+                    style={{ width: 22, height: 22, borderRadius: 6, flexShrink: 0, cursor: 'pointer', border: 'none',
+                      background: 'var(--os-accent)', color: '#fff', fontSize: 13, lineHeight: 0 }}>✓</button>
+                  <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: 'var(--ink-3)', textDecoration: 'line-through' }}>{t.text}</span>
+                  <button onClick={() => del(t.id)} title="Delete"
+                    style={{ width: 26, height: 26, borderRadius: 7, cursor: 'pointer', flexShrink: 0,
+                      border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 13, lineHeight: 0 }}>✕</button>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </SlideOver>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+    </svg>
+  );
+}

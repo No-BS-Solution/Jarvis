@@ -10,6 +10,7 @@ import WorkflowProposal from './components/os/WorkflowProposal';
 import ChatDock from './components/os/ChatDock';
 import FleetIndicator from './components/os/FleetIndicator';
 import ChatHistoryPanel from './components/os/ChatHistoryPanel';
+import TasksPanel from './components/os/TasksPanel';
 import MeetingRecordPrompt from './components/os/MeetingRecordPrompt';
 import TeachingOverlay from './components/workflows/TeachingOverlay';
 import AmbiguityModal from './components/monitoring/AmbiguityModal';
@@ -124,6 +125,7 @@ export default function App() {
       <NotesPanel />
       <SettingsPanel />
       <ChatHistoryPanel />
+      <TasksPanel />
     </div>
   );
 }

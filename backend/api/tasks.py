@@ -1,0 +1,55 @@
+"""
+JARVIS — Tasks API
+
+The user's todo list (same store JARVIS's add_task/complete_task tools use and the
+afternoon check-in reads). Powers the Tasks panel in the desktop UI.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+import tasks_store
+
+router = APIRouter(tags=["tasks"])
+
+
+class AddBody(BaseModel):
+    text: str
+
+
+@router.get("/tasks")
+async def list_all():
+    return {"tasks": tasks_store.list_tasks(open_only=False)}
+
+
+@router.post("/tasks")
+async def add(body: AddBody):
+    t = tasks_store.add_task(body.text)
+    if not t:
+        raise HTTPException(400, "Empty task")
+    return t
+
+
+@router.post("/tasks/{task_id}/complete")
+async def complete(task_id: str):
+    t = tasks_store.complete_task(task_id)
+    if not t:
+        raise HTTPException(404, "No such open task")
+    return t
+
+
+@router.post("/tasks/{task_id}/reopen")
+async def reopen(task_id: str):
+    t = tasks_store.reopen_task(task_id)
+    if not t:
+        raise HTTPException(404, "No such task")
+    return t
+
+
+@router.delete("/tasks/{task_id}")
+async def delete(task_id: str):
+    if not tasks_store.delete_task(task_id):
+        raise HTTPException(404, "No such task")
+    return {"ok": True}
