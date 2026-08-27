@@ -658,6 +658,16 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "suggest_tasks",
+        "description": (
+            "Propose to-do items by looking across the user's recent MEETINGS (action items), UNREAD EMAIL, and "
+            "recent chat topics (what they're working on). Use when the user asks you to suggest tasks / 'what "
+            "should I be doing' / 'anything I'm forgetting'. It returns candidate tasks — PRESENT them and add ONLY "
+            "the ones the user approves (via add_task). Never add suggestions automatically."
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "spawn_background_task",
         "description": (
             "Hand off a self-contained task to a BACKGROUND agent that runs on its own, in PARALLEL, while you keep "
@@ -792,7 +802,9 @@ def _build_system_prompt() -> str:
         f"(default 3pm) JARVIS automatically asks the user which open tasks they've done — when they reply (e.g. "
         f"'yes, did the first one', 'finished the report', 'no not yet'), call complete_task for each one they "
         f"confirm done, and just acknowledge the ones they haven't. Use list_tasks when they ask what's on their "
-        f"list.\n\n"
+        f"list. When they ask you to SUGGEST tasks or 'what should I be doing / am I forgetting anything', call "
+        f"suggest_tasks (it scans meetings, email and recent chats) and present the suggestions — add only the ones "
+        f"they approve.\n\n"
         f"🧵 CROSS-CHAT MEMORY: each conversation is its own saved chat, but you can look across ALL of them. When "
         f"the user refers to another or earlier chat ('like we discussed', 'my other chat about X', 'continue what "
         f"we talked about', 'what did we decide on Y'), call search_past_chats(query) to pull up that conversation "
@@ -1275,6 +1287,15 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
                 try: await bus.emit({"type": "tasks_update"})
                 except Exception: pass
             return f"Marked done: {t['text']}" if t else "Couldn't find a matching open task."
+
+        elif name == "suggest_tasks":
+            from task_suggester import suggest_tasks as _st
+            sugs = await _st()
+            if not sugs:
+                return "No task suggestions right now — nothing new in your meetings, email, or recent chats."
+            lines = [f"  • {s['text']}" + (f"  ({s['source']})" if s.get('source') else "") for s in sugs]
+            return ("Suggested tasks (present these to the user; add only the ones they approve via add_task):\n"
+                    + "\n".join(lines))
 
         elif name == "spawn_background_task":
             from fleet import get_fleet

@@ -16,6 +16,8 @@ export default function TasksPanel() {
   const [tasks, setTasks] = useState([]);
   const [text, setText] = useState('');
   const [loading, setLoading] = useState(false);
+  const [suggestions, setSuggestions] = useState([]);
+  const [suggesting, setSuggesting] = useState(false);
 
   const refresh = () => {
     setLoading(true);
@@ -38,6 +40,20 @@ export default function TasksPanel() {
   const complete = async (id) => { try { await api.completeTask(id); } catch { /* noop */ } refresh(); };
   const reopen = async (id) => { try { await api.reopenTask(id); } catch { /* noop */ } refresh(); };
   const del = async (id) => { try { await api.deleteTask(id); } catch { /* noop */ } refresh(); };
+
+  const suggest = async () => {
+    setSuggesting(true);
+    try {
+      const r = await api.suggestTasks();
+      setSuggestions(r.suggestions || []);
+    } catch { /* noop */ } finally { setSuggesting(false); }
+  };
+  const acceptSuggestion = async (s) => {
+    setSuggestions((prev) => prev.filter((x) => x.text !== s.text));
+    try { await api.addTask(s.text); } catch { /* noop */ }
+    refresh();
+  };
+  const dismissSuggestion = (s) => setSuggestions((prev) => prev.filter((x) => x.text !== s.text));
 
   const openTasks = tasks.filter((t) => !t.done);
   const doneTasks = tasks.filter((t) => t.done);
@@ -63,6 +79,46 @@ export default function TasksPanel() {
               background: text.trim() ? 'var(--os-accent)' : 'rgba(120,120,130,0.25)',
             }}>Add</button>
         </div>
+
+        {/* suggest from meetings/email/chats */}
+        <button onClick={suggest} disabled={suggesting}
+          style={{
+            display: 'flex', alignItems: 'center', gap: 8, width: '100%', justifyContent: 'center',
+            height: 38, marginBottom: 14, borderRadius: 10, cursor: suggesting ? 'default' : 'pointer',
+            border: '1px dashed var(--os-accent)', background: 'var(--os-accent-soft)',
+            color: 'var(--os-accent)', fontSize: 13, fontWeight: 700,
+          }}>
+          ✨ {suggesting ? 'Looking through your meetings, email & chats…' : 'Suggest tasks for me'}
+        </button>
+
+        {suggestions.length > 0 && (
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-3)', margin: '0 2px 8px', textTransform: 'uppercase', letterSpacing: 0.3 }}>
+              Suggested
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {suggestions.map((s) => (
+                <div key={s.text} style={{
+                  display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px',
+                  background: 'var(--os-accent-soft)', border: '1px solid var(--glass-border)', borderRadius: 12,
+                }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, color: 'var(--ink)' }}>{s.text}</div>
+                    {s.source && <div style={{ fontSize: 11, color: 'var(--ink-3)' }}>{s.source}</div>}
+                  </div>
+                  <button onClick={() => acceptSuggestion(s)} title="Add to list"
+                    style={{ height: 30, padding: '0 12px', borderRadius: 8, border: 'none', cursor: 'pointer',
+                      background: 'var(--os-accent)', color: '#fff', fontSize: 12.5, fontWeight: 700, flexShrink: 0 }}>
+                    + Add
+                  </button>
+                  <button onClick={() => dismissSuggestion(s)} title="Dismiss"
+                    style={{ width: 28, height: 28, borderRadius: 7, cursor: 'pointer', flexShrink: 0,
+                      border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 13, lineHeight: 0 }}>✕</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {loading && tasks.length === 0 && <div style={{ color: 'var(--ink-3)', fontSize: 13 }}>Loading…</div>}
 

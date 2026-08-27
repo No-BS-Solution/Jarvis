@@ -24,6 +24,13 @@ async def list_all():
     return {"tasks": tasks_store.list_tasks(open_only=False)}
 
 
+@router.post("/tasks/suggest")
+async def suggest():
+    """Propose tasks from meetings/email/chats (user accepts via POST /tasks)."""
+    from task_suggester import suggest_tasks
+    return {"suggestions": await suggest_tasks()}
+
+
 @router.post("/tasks")
 async def add(body: AddBody):
     t = tasks_store.add_task(body.text)
