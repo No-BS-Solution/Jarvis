@@ -1,0 +1,84 @@
+"""
+JARVIS — Lightweight task list (tasks.json at project root)
+
+Simple open/done todo items JARVIS can add (when you mention something you need
+to do, or from meeting action items) and check off. The afternoon check-in reads
+the OPEN ones and asks whether you did them.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from datetime import datetime
+
+_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tasks.json")
+
+
+def _now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _load() -> list[dict]:
+    try:
+        with open(_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (FileNotFoundError, json.JSONDecodeError):
+        return []
+
+
+def _save(tasks: list[dict]) -> None:
+    tmp = _FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(tasks, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, _FILE)
+
+
+def add_task(text: str) -> "dict | None":
+    text = " ".join((text or "").split())
+    if not text:
+        return None
+    tasks = _load()
+    # de-dupe against an existing open task with the same text
+    for t in tasks:
+        if not t.get("done") and t.get("text", "").lower() == text.lower():
+            return t
+    t = {"id": uuid.uuid4().hex[:8], "text": text, "done": False,
+         "created_at": _now(), "done_at": None}
+    tasks.append(t)
+    _save(tasks)
+    return t
+
+
+def list_tasks(open_only: bool = True) -> list[dict]:
+    tasks = _load()
+    return [t for t in tasks if (not t.get("done")) or (not open_only)]
+
+
+def complete_task(id_or_text: str) -> "dict | None":
+    key = " ".join((id_or_text or "").split()).lower()
+    tasks = _load()
+    hit = None
+    for t in tasks:
+        if t.get("done"):
+            continue
+        if t["id"] == key or key in t.get("text", "").lower():
+            hit = t
+            break
+    if not hit:
+        return None
+    hit["done"] = True
+    hit["done_at"] = _now()
+    _save(tasks)
+    return hit
+
+
+def clear_done() -> int:
+    tasks = _load()
+    kept = [t for t in tasks if not t.get("done")]
+    n = len(tasks) - len(kept)
+    if n:
+        _save(kept)
+    return n

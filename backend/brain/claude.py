@@ -606,6 +606,58 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "schedule_meeting_reminders",
+        "description": (
+            "Schedule reminders for TODAY's meetings — call this right after you read the calendar in the daily "
+            "agenda. For each meeting the user gets a heads-up 5 minutes before it starts, and a 'want me to record "
+            "this?' prompt when it starts (one tap records it, capturing Teams audio + mic even with Teams in front). "
+            "Pass every one of today's upcoming meetings with its start time."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "meetings": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "start": {"type": "string", "description": "Start time TODAY as 'HH:MM' (24h) or an ISO datetime."},
+                        },
+                        "required": ["title", "start"],
+                    },
+                },
+            },
+            "required": ["meetings"],
+        },
+    },
+    {
+        "name": "add_task",
+        "description": (
+            "Add something to the user's todo list. Call this whenever they mention a task they need to do "
+            "('remind me to…', 'I need to…', 'don't let me forget…') or to save a meeting action item. The afternoon "
+            "check-in asks the user about open tasks."
+        ),
+        "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+    },
+    {
+        "name": "list_tasks",
+        "description": "List the user's open (not-yet-done) tasks.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "complete_task",
+        "description": (
+            "Mark a task DONE. Pass its id or a distinctive part of its text. Use this when the user says they "
+            "finished something — e.g. answering the afternoon check-in with 'yes I did the first one'."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"task": {"type": "string", "description": "Task id or a distinctive part of its text."}},
+            "required": ["task"],
+        },
+    },
+    {
         "name": "spawn_background_task",
         "description": (
             "Hand off a self-contained task to a BACKGROUND agent that runs on its own, in PARALLEL, while you keep "
@@ -735,6 +787,12 @@ def _build_system_prompt() -> str:
         f"when one genuinely needs another's output first. EXCEPTION: never batch desktop/GUI control actions "
         f"(click, type_text, ui_click, open_application, browser_agent…) — those drive the one physical screen and "
         f"must happen one at a time, in order.\n\n"
+        f"✅ TASKS & AFTERNOON CHECK-IN: when the user mentions something they need to do ('remind me to…', 'I "
+        f"need to…', 'don't forget…') or you capture a meeting action item, call add_task to save it. Once a day "
+        f"(default 3pm) JARVIS automatically asks the user which open tasks they've done — when they reply (e.g. "
+        f"'yes, did the first one', 'finished the report', 'no not yet'), call complete_task for each one they "
+        f"confirm done, and just acknowledge the ones they haven't. Use list_tasks when they ask what's on their "
+        f"list.\n\n"
         f"🧵 CROSS-CHAT MEMORY: each conversation is its own saved chat, but you can look across ALL of them. When "
         f"the user refers to another or earlier chat ('like we discussed', 'my other chat about X', 'continue what "
         f"we talked about', 'what did we decide on Y'), call search_past_chats(query) to pull up that conversation "
@@ -785,6 +843,8 @@ def _build_system_prompt() -> str:
         f"  3. EMAIL: check email FRESH right now via read_emails. Do NOT reuse any email summary from earlier — that "
         f"is stale. If read_emails returns EMAIL_NEEDS_PASSWORD or EMAIL_NOT_CONNECTED, tell the user email could NOT "
         f"be checked and why (add an App Password in Settings → Email accounts) — do NOT present old email as today's.\n"
+        f"  4. REMINDERS: once you have today's meetings with their start times, call schedule_meeting_reminders "
+        f"with them so the user gets a 5-min-before heads-up and a 'record this?' prompt at each meeting's start.\n"
         f"  Then ONE combined summary GROUPED BY SOURCE — 'Teams — <account A>', 'Teams — <account B>', 'Email' — "
         f"today's items with times, chronological, urgent flagged. Auth wall on any account = note it, continue "
         f"(never sign in).\n"
@@ -1190,6 +1250,25 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
                 lines = "\n".join(f"    - {s}" for s in r["snippets"])
                 blocks.append(f"• Chat \"{r['title']}\" ({when}):\n{lines}")
             return "Found in past chats:\n\n" + "\n\n".join(blocks)
+
+        elif name == "schedule_meeting_reminders":
+            from reminders import schedule_meeting_reminders as _smr
+            return _smr(input_data.get("meetings", []))
+
+        elif name == "add_task":
+            import tasks_store
+            t = tasks_store.add_task(input_data.get("text", ""))
+            return f"Added to your todo list: {t['text']}" if t else "Nothing to add."
+
+        elif name == "list_tasks":
+            import tasks_store
+            ts = tasks_store.list_tasks(open_only=True)
+            return ("Open tasks:\n" + "\n".join(f"  • {t['text']}" for t in ts)) if ts else "No open tasks right now."
+
+        elif name == "complete_task":
+            import tasks_store
+            t = tasks_store.complete_task(input_data.get("task", ""))
+            return f"Marked done: {t['text']}" if t else "Couldn't find a matching open task."
 
         elif name == "spawn_background_task":
             from fleet import get_fleet

@@ -24,6 +24,7 @@ jarvis.db
 # Per-user runtime data (not code — don't track its churn)
 chat_history.json
 chats.json
+tasks.json
 user_profile.json
 user_preferences.json
 

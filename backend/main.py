@@ -340,6 +340,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning(f"Fleet not initialised: {e}")
 
+    # Proactive reminders: meeting heads-ups + record prompts, and the afternoon
+    # task check-in. Delivers via the same channels + typed bus events.
+    try:
+        import reminders as _reminders
+        _reminders.setup(scheduler.scheduler, _deliver_proactive, bus.emit)
+    except Exception as e:
+        log.warning(f"Reminders not scheduled: {e}")
+
     # Bridge the worker/run event bus onto all connected desktop WebSocket clients.
     async def _bus_to_ws(event: dict):
         payload = json.dumps({"type": event.get("type", "event"), "data": event, "ts": _now()})
