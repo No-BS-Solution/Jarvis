@@ -10,6 +10,7 @@ import WorkflowProposal from './components/os/WorkflowProposal';
 import ChatDock from './components/os/ChatDock';
 import FleetIndicator from './components/os/FleetIndicator';
 import ChatHistoryPanel from './components/os/ChatHistoryPanel';
+import MeetingRecordPrompt from './components/os/MeetingRecordPrompt';
 import TeachingOverlay from './components/workflows/TeachingOverlay';
 import AmbiguityModal from './components/monitoring/AmbiguityModal';
 import ApprovalModal from './components/monitoring/ApprovalModal';
@@ -76,6 +77,9 @@ export default function App() {
 
       {/* background-agent fleet indicator (bottom-left) */}
       <FleetIndicator />
+
+      {/* "meeting starting — record it?" prompt */}
+      <MeetingRecordPrompt />
 
       {/* help */}
       <button title="Help" style={{

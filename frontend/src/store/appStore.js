@@ -27,6 +27,10 @@ export const useAppStore = create((set, get) => ({
   fleetAgents: [], // [{ id, status, task, elapsed_s, cost_usd, result }]
   setFleetAgents: (agents) => set({ fleetAgents: Array.isArray(agents) ? agents : [] }),
 
+  // ── Meeting "want me to record this?" prompt ────────────
+  meetingRecordPrompt: null, // { title } | null
+  setMeetingRecordPrompt: (v) => set({ meetingRecordPrompt: v }),
+
   // ── Notes panel ────────────────────────────────────────
   notesOpen: false,
   setNotesOpen: (open) => set({ notesOpen: open }),

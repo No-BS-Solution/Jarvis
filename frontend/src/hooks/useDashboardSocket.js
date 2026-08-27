@@ -13,6 +13,7 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
   const clearApprovalById = useAppStore((s) => s.clearApprovalById);
   const setPendingProposal = useAppStore((s) => s.setPendingProposal);
   const setFleetAgents = useAppStore((s) => s.setFleetAgents);
+  const setMeetingRecordPrompt = useAppStore((s) => s.setMeetingRecordPrompt);
   const setToast = useAppStore((s) => s.setToast);
   const wsRef = useRef(null);
   const cbRef = useRef(onRunComplete);
@@ -70,6 +71,25 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
           case 'fleet_update':
             setFleetAgents(data.agents || []);
             break;
+          case 'reminder':
+            setToast({ text: data.text || 'Reminder', tone: 'ok' });
+            if (typeof window !== 'undefined' && window.jarvis) {
+              try { window.jarvis.focusWindow?.(); } catch { /* noop */ }
+              try { window.jarvis.notify?.({ title: 'JARVIS reminder', body: (data.text || '').slice(0, 200) }); } catch { /* noop */ }
+            }
+            break;
+          case 'meeting_record_prompt':
+            setMeetingRecordPrompt({ title: data.title || 'Meeting' });
+            if (typeof window !== 'undefined' && window.jarvis) {
+              try { window.jarvis.focusWindow?.(); } catch { /* noop */ }
+              try {
+                window.jarvis.notify?.({
+                  title: `"${data.title || 'Meeting'}" is starting`,
+                  body: 'Want me to record this meeting? Open JARVIS and tap Record.',
+                });
+              } catch { /* noop */ }
+            }
+            break;
           case 'run_complete':
             setToast(data.status === 'success'
               ? { text: 'Skill completed ✓', tone: 'ok' }
@@ -93,5 +113,5 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
       clearTimeout(reconnect);
       try { wsRef.current?.close(); } catch { /* noop */ }
     };
-  }, [url, updateWorkerStatus, setPendingAmbiguity, setPendingApproval, clearApprovalById, setPendingProposal, setFleetAgents, setToast]);
+  }, [url, updateWorkerStatus, setPendingAmbiguity, setPendingApproval, clearApprovalById, setPendingProposal, setFleetAgents, setMeetingRecordPrompt, setToast]);
 }
