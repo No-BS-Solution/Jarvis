@@ -5,7 +5,7 @@
  * backend when packaged. CommonJS (.cjs) so `require` works under "type":"module".
  */
 
-const { app, BrowserWindow, globalShortcut, ipcMain, Notification, Menu, clipboard } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, Notification, Menu, clipboard, screen } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 
@@ -60,7 +60,7 @@ function installContextMenu(win) {
 }
 
 const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production';
-const VITE_URL = 'http://localhost:5173';
+const VITE_URL = process.env.VITE_DEV_URL || 'http://localhost:5173';
 
 let mainWindow;
 let backendProc = null;
@@ -125,6 +125,53 @@ function createWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
+// ── Floating mini widget (Flow-style always-on-top quick bar) ──────────────
+let miniWindow = null;
+const MINI_W = 360;
+const MINI_MARGIN = 16;
+
+function miniAnchor(height) {
+  // Pin to the bottom-right of the primary display's work area.
+  const wa = screen.getPrimaryDisplay().workArea;
+  return {
+    x: wa.x + wa.width - MINI_W - MINI_MARGIN,
+    y: wa.y + wa.height - height - MINI_MARGIN,
+  };
+}
+
+function loadApp(win, query) {
+  const q = query ? `?${query}` : '';
+  if (isDev) win.loadURL(VITE_URL + q);
+  else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), query ? { search: query } : undefined);
+}
+
+function createMiniWindow() {
+  if (miniWindow) { miniWindow.show(); return; }
+  const height = 64;
+  const pos = miniAnchor(height);
+  miniWindow = new BrowserWindow({
+    width: MINI_W, height,
+    x: pos.x, y: pos.y,
+    frame: false, resizable: false, movable: true,
+    alwaysOnTop: true, skipTaskbar: true, transparent: true, hasShadow: false,
+    backgroundColor: '#00000000', // fully transparent — no black fill behind the capsule
+    fullscreenable: false, maximizable: false, minimizable: false,
+    webPreferences: {
+      nodeIntegration: false, contextIsolation: true,
+      preload: path.join(__dirname, 'preload.cjs'),
+    },
+  });
+  miniWindow.setAlwaysOnTop(true, 'floating');
+  miniWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+  loadApp(miniWindow, 'mini=1');
+  miniWindow.on('closed', () => { miniWindow = null; });
+}
+
+function toggleMini() {
+  if (miniWindow && miniWindow.isVisible()) miniWindow.hide();
+  else createMiniWindow();
+}
+
 function bringToFront() {
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -158,6 +205,20 @@ ipcMain.on('jarvis:close', () => { try { mainWindow?.close(); } catch (e) { /* n
 // Renderer (Ctrl/Cmd+V) asks to paste into the focused editable element.
 ipcMain.on('jarvis:paste', (e) => pasteInto(e.sender));
 
+// ── Mini-widget IPC ──
+// The widget grows/shrinks as it shows a popover (todo list) or a card; keep it
+// pinned to the bottom-right corner as its height changes.
+ipcMain.on('mini:resize', (_e, height) => {
+  if (!miniWindow) return;
+  const h = Math.max(64, Math.min(560, Math.round(height) || 64));
+  const pos = miniAnchor(h);
+  try { miniWindow.setBounds({ x: pos.x, y: pos.y, width: MINI_W, height: h }); } catch (e) { /* noop */ }
+});
+ipcMain.on('mini:hide', () => { try { miniWindow?.hide(); } catch (e) { /* noop */ } });
+ipcMain.on('mini:toggle', () => toggleMini());
+// From the mini widget: open/show the main JARVIS window.
+ipcMain.on('jarvis:show-main', () => bringToFront());
+
 // Renderer asks to alert the user (e.g. JARVIS hit a wall and needs help while
 // you're in another app/browser). Show a native OS toast AND bring the window to
 // the front. Windows may block the focus-steal, but the toast always appears —
@@ -188,6 +249,8 @@ if (process.platform === 'win32') {
 app.whenReady().then(() => {
   startBackend();
   setTimeout(createWindow, isDev ? 0 : 2500);
+  // Floating quick-actions widget (Flow-style). Give the app a moment to boot.
+  setTimeout(createMiniWindow, isDev ? 400 : 3000);
 
   globalShortcut.register('CommandOrControl+Shift+J', () => {
     if (mainWindow) {
@@ -195,6 +258,8 @@ app.whenReady().then(() => {
       else { mainWindow.show(); mainWindow.focus(); }
     }
   });
+  // Toggle the floating mini widget.
+  globalShortcut.register('CommandOrControl+Shift+Space', () => toggleMini());
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

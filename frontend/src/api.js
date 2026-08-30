@@ -75,6 +75,7 @@ export const api = {
 
   // Notes (meeting notes, action plans, summaries the apprentice saves)
   listNotes: () => req('/api/notes'),
+  createNote: (title, content) => req('/api/notes', { method: 'POST', body: JSON.stringify({ title, content }) }),
   deleteNote: (name) => req(`/api/notes/${encodeURIComponent(name)}`, { method: 'DELETE' }),
 
   // Meetings (native capture: audio -> Whisper -> Claude)
@@ -102,6 +103,28 @@ export const api = {
   openChat: (id) => req(`/api/chats/${id}/open`, { method: 'POST' }),
   renameChat: (id, title) => req(`/api/chats/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
   deleteChat: (id) => req(`/api/chats/${id}`, { method: 'DELETE' }),
+
+  // Custom instructions (Settings → Fine-tune JARVIS)
+  getInstructions: () => req('/api/instructions'),
+  setInstructions: (text) => req('/api/instructions', { method: 'PUT', body: JSON.stringify({ text }) }),
+
+  // Skills (editable system-prompt blocks)
+  listSkills: () => req('/api/skills'),
+  setSkill: (key, text) => req(`/api/skills/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify({ text }) }),
+  resetSkill: (key) => req(`/api/skills/${encodeURIComponent(key)}/reset`, { method: 'POST' }),
+
+  // Backup / Restore
+  backupDownloadUrl: () => `${API_BASE}/api/backup/download`,
+  restoreBackup: (file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return fetch(`${API_BASE}/api/backup/restore`, { method: 'POST', body: fd })
+      .then(async (r) => { if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Restore failed'); return r.json(); });
+  },
+  getSupabase: () => req('/api/backup/supabase'),
+  setSupabase: (body) => req('/api/backup/supabase', { method: 'PUT', body: JSON.stringify(body) }),
+  pushSupabase: () => req('/api/backup/supabase/push', { method: 'POST' }),
+  pullSupabase: () => req('/api/backup/supabase/pull', { method: 'POST' }),
 
   // Credentials
   listCredentials: (workerId) => req(`/api/workers/${workerId}/credentials`),

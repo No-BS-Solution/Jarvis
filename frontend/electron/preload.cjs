@@ -24,4 +24,12 @@ contextBridge.exposeInMainWorld('jarvis', {
   minimize: () => ipcRenderer.send('jarvis:minimize'),
   toggleMaximize: () => ipcRenderer.send('jarvis:maximize'),
   closeWindow: () => ipcRenderer.send('jarvis:close'),
+  // Bring up / focus the MAIN window (from the floating mini widget).
+  showMain: () => ipcRenderer.send('jarvis:show-main'),
+  // Floating mini widget controls.
+  mini: {
+    resize: (height) => ipcRenderer.send('mini:resize', height),
+    hide: () => ipcRenderer.send('mini:hide'),
+    toggle: () => ipcRenderer.send('mini:toggle'),
+  },
 });

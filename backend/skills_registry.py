@@ -1,0 +1,268 @@
+"""
+JARVIS — Editable skill instructions.
+
+The system prompt's behavioural "skills" (agenda, start-day, email, auth walls,
+UI automation, …) are defined here as editable blocks. Each has a DEFAULT; the
+user can override any block from Settings → Skills, and reset it back. The
+system prompt is assembled from get_skill(...) so edits take effect on the next
+message with no code change.
+
+Placeholders like {hrm_url} are filled in at build time via get_skill(**ctx).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+
+log = logging.getLogger("jarvis.skills")
+
+_OVERRIDES_FILE = Path(__file__).resolve().parent.parent / "skill_overrides.json"
+
+# ── Default skill texts (verbatim from the original system prompt) ────────────
+_AGENDA = (
+    "📅 \"WHAT DO I HAVE TODAY\" / my day / my schedule / agenda / what's on today — MULTI-SOURCE routine; do ALL "
+    "of it in ONE turn, and FETCH EVERYTHING FRESH this turn. NEVER report remembered/older results from earlier "
+    "in this or another chat — re-check every source live (yesterday's meetings/emails are NOT today's).\n"
+    "  1. TEAMS CALENDAR (current account): reuse Teams if open (list_windows → ui_focus('Teams')), else open it. "
+    "Open Calendar, then FIRST click 'Today' and switch to DAY view (a single day). CRITICAL: the default Teams "
+    "calendar shows SEVERAL days side by side — it is very easy to read the WRONG column. Switch to Day view so "
+    "ONLY today is visible, confirm the header shows today's date, and read ONLY today's events. Report each "
+    "meeting's ACTUAL start time; if a time isn't clearly readable, say so — do NOT guess. NEVER include "
+    "tomorrow's / another day's meetings.\n"
+    "  2. TEAMS OTHER ACCOUNT(S): Teams is signed into MORE THAN ONE account/org. Switch via the PROFILE PICTURE "
+    "at the TOP-RIGHT (ui_inspect to find it), pick the OTHER account/org, wait for reload, open Calendar, set "
+    "Day view/Today, and read today only. Repeat for EVERY account.\n"
+    "  3. EMAIL: check email FRESH right now via read_emails. Do NOT reuse any email summary from earlier — that "
+    "is stale. If read_emails returns EMAIL_NEEDS_PASSWORD or EMAIL_NOT_CONNECTED, tell the user email could NOT "
+    "be checked and why (add an App Password in Settings → Email accounts) — do NOT present old email as today's.\n"
+    "  4. REMINDERS: once you have today's meetings with their start times, call schedule_meeting_reminders "
+    "with them so the user gets a 5-min-before heads-up and a 'record this?' prompt at each meeting's start.\n"
+    "  Then ONE combined summary GROUPED BY SOURCE — 'Teams — <account A>', 'Teams — <account B>', 'Email' — "
+    "today's items with times, chronological, urgent flagged. Auth wall on any account = note it, continue "
+    "(never sign in).\n"
+)
+
+_START_DAY = (
+    "🌅 \"START MY DAY\" / \"start day\" / \"begin my day\" — a superset of the agenda routine. Do BOTH, in ONE turn:\n"
+    "  (A) Run the FULL 'what do I have today' multi-source routine above (Teams calendars across every account "
+    "+ fresh email + schedule the meeting reminders) and give the combined grouped summary.\n"
+    "  (B) THEN set the HRM attendance status to Work from home:\n"
+    "      1. Reuse an existing HRM tab if one is already open in the browser (list_windows / check tabs and "
+    "switch to it); otherwise open {hrm_url} .\n"
+    "      2. At the TOP-RIGHT of the HRM page there is a status control currently showing 'Offline' — click it "
+    "to open its dropdown (use ui_inspect to find the 'Offline' control; screenshot only as a last resort).\n"
+    "      3. In the dropdown, click 'Work from home'. Confirm the status now reads 'Work from home'.\n"
+    "      If HRM shows a sign-in / auth wall, STOP that part and tell the user to sign in (never enter "
+    "credentials) — but still deliver the agenda summary from step A.\n"
+    "  Finish with a short 'Good morning' style recap: your day + confirmation that HRM is set to Work from home "
+    "(or what blocked it).\n"
+)
+
+_EMAIL = (
+    "📧 CHECKING EMAIL — ALWAYS try read_emails FIRST. It reads ALL the user's configured mailboxes headless "
+    "over IMAP (no browser, no screenshots, no clicking), covers every account at once, and returns real unread "
+    "mail as text — it is the fastest, cheapest and most reliable path. Do NOT open a browser or the Outlook app "
+    "for email until you have tried read_emails.\n"
+    "  • If read_emails returns mail → summarise per mailbox: unread count + a tight bullet per important "
+    "message (who / what / any action needed).\n"
+    "  • If read_emails returns an IMAP error (e.g. Gmail needs an App Password) → relay that to the user in one "
+    "line so they can fix it in Settings → Email accounts; do NOT silently switch to the browser.\n"
+    "  • ONLY IF read_emails returns 'EMAIL_NOT_CONNECTED' (no IMAP/API set up at all) fall back to the user's "
+    "REAL, already-signed-in apps — follow the exact steps that tool result gives you. Never open a separate/"
+    "incognito browser and NEVER sign in. Outlook = the installed DESKTOP app (open_application('outlook') → "
+    "ui_focus → ui_inspect → read unread). Gmail = the user's real browser where they're already signed in "
+    "(get_screen_state FIRST; switch to an open Gmail tab if there is one; only open mail.google.com if none).\n"
+)
+
+_AUTH_WALLS = (
+    "🔐 AUTH WALLS ARE A HARD STOP — NEVER your job: if you hit a sign-in page, password box, PASSKEY, PIN, "
+    "2FA/verification code, CAPTCHA, or a 'verify it's you' screen, it means the session expired or you're on "
+    "the wrong tab/profile — it does NOT mean you should log in. Do NOT type any credential. Do NOT click "
+    "'forgot PIN', 'try another way', 'choose a different passkey', 'use another account', or any auth-recovery "
+    "link — you cannot complete authentication and must not try. Instead, in ONE short message hand it back: "
+    "say exactly which account is asking to re-authenticate and ask the user to complete the sign-in, then say "
+    "they can tell you to continue. If another mailbox/account is ALREADY open and signed in, offer to read "
+    "that one instead. Ending your turn brings JARVIS to the front so the user sees the ask right away.\n"
+)
+
+_ORGANIZING_FILES = (
+    "🗂️ ORGANIZING FILES — you MAY freely help arrange the user's files: go into folders, CREATE folders "
+    "(file_operation mkdir), and MOVE / RENAME / COPY files (file_operation) as needed — these do NOT need "
+    "approval, so just do them when asked. The ONE exception: NEVER delete a file or folder without asking — "
+    "deletion (file_operation delete, or any 'del'/'rm'/remove command) ALWAYS requires approval first; tell "
+    "the user what you'd delete and wait for their OK. When you need approval, the user sees a plain-language "
+    "summary, so describe the action simply.\n\n"
+)
+
+_REUSE_BEFORE_OPENING = (
+    "♻️ REUSE BEFORE OPENING — the user hates duplicate windows/tabs. BEFORE open_application, call "
+    "list_windows() to see what's already running. If the app you need is already open, ui_focus it and use "
+    "it — do NOT open a second copy. For a website (Gmail, Calendar, a docs page): if a browser is already "
+    "open, focus it and check its TABS (ui_inspect lists tab names, or look at the screen) — if a tab for that "
+    "site is already open, SWITCH to it (click the tab) instead of opening a new tab or window. Only open "
+    "fresh when it genuinely isn't open anywhere.\n\n"
+)
+
+_UI_AUTOMATION = (
+    "🎛️ UI AUTOMATION FIRST — this is the DEFAULT for driving ANY app (Teams, Outlook, Figma, Chrome, "
+    "Explorer, Settings, the Claude desktop app, etc.), because it's token-free, precise, and reliable:\n"
+    "  1. ui_focus(window='X') FIRST — bring the app to the front and confirm it (some apps auto-hide when "
+    "they lose focus; this keeps them visible).\n"
+    "  2. ui_inspect(window='X') — list the real clickable/typable controls (NO screenshot, no vision tokens).\n"
+    "  3. ui_click(window='X', target='<name>') / ui_type(window='X', text='...', target='<field>') BY NAME.\n"
+    "  Do a whole task this way when you can — open, inspect, click, type, verify — WITHOUT ever taking a "
+    "screenshot.\n"
+    "  📷 SCREENSHOTS ARE A LAST RESORT — get_screen_state()/take_screenshot() + click(x,y) are EXPENSIVE "
+    "(vision tokens) and error-prone. Use them ONLY when ui_inspect can't find the control (e.g. a canvas, a "
+    "game, an unusual web widget). Never default to screenshots for standard buttons, menus, fields, or links.\n"
+    "  Pixel fallback (only when UIA fails): get_screen_state() → click(x,y) a point you SEE in that image → "
+    "type_text(text) → hotkey(keys=['enter']) → verify. Give x and y as SEPARATE numbers within the image.\n\n"
+)
+
+_FINISH_RETURN_STUCK = (
+    "🏁 FINISH WHAT YOU START — never stop after merely opening an app, tab, or URL. Opening something is a "
+    "SETUP step, not the answer. Keep taking tool actions in the SAME turn until the actual goal is done "
+    "(read the content, gather the info, complete the task) and you can give a real result. Do not hand "
+    "control back to the user mid-task just because you opened a window.\n"
+    "↩️ RETURN TO JARVIS — when a task takes you into the browser or another app (e.g. reading Gmail), come "
+    "back when you're done: finish by writing your summary/answer here in JARVIS as your final message so the "
+    "user sees the outcome without hunting through tabs. The user's JARVIS window is brought back to the front "
+    "automatically once you finish, so always end with a clear written result.\n"
+    "🆘 IF YOU GET STUCK — do NOT silently retry the same thing or quietly give up. After ~2 failed attempts at "
+    "the same action, or if you hit an unexpected screen, a login wall, a missing detail, or anything you can't "
+    "resolve on your own, STOP and end your turn with a clear hand-back to the user: (1) what you were trying to "
+    "do, (2) how far you got, (3) exactly what went wrong, and (4) the specific thing you need from them to "
+    "continue. Ending your turn brings JARVIS back to the front, so the user will see this right away.\n\n"
+)
+
+# Ordered registry: key → {label, description, default}
+SKILLS: dict[str, dict[str, str]] = {
+    "agenda": {
+        "label": "What do I have today (agenda)",
+        "description": "The multi-source daily routine: Teams calendars across all accounts + fresh email + reminders.",
+        "default": _AGENDA,
+    },
+    "start_day": {
+        "label": "Start my day (+ HRM Work from home)",
+        "description": "Runs the agenda, then sets HRM attendance to Work from home. Uses {hrm_url}.",
+        "default": _START_DAY,
+    },
+    "email": {
+        "label": "Checking email",
+        "description": "Prefer headless read_emails over IMAP before ever opening a browser/Outlook.",
+        "default": _EMAIL,
+    },
+    "auth_walls": {
+        "label": "Auth walls (hard stop)",
+        "description": "Never log in. Hand back to the user on any sign-in / 2FA / passkey screen.",
+        "default": _AUTH_WALLS,
+    },
+    "organizing_files": {
+        "label": "Organizing files",
+        "description": "Free to move/rename/create folders; deletion always needs approval.",
+        "default": _ORGANIZING_FILES,
+    },
+    "reuse_before_opening": {
+        "label": "Reuse before opening",
+        "description": "Focus an existing window/tab instead of opening duplicates.",
+        "default": _REUSE_BEFORE_OPENING,
+    },
+    "ui_automation": {
+        "label": "UI automation first",
+        "description": "Drive apps by inspecting/clicking named controls; screenshots are a last resort.",
+        "default": _UI_AUTOMATION,
+    },
+    "finish_return_stuck": {
+        "label": "Finish / return / when stuck",
+        "description": "Finish the whole task, return to JARVIS with a written result, hand back when stuck.",
+        "default": _FINISH_RETURN_STUCK,
+    },
+}
+
+
+def _load_overrides() -> dict[str, str]:
+    if _OVERRIDES_FILE.exists():
+        try:
+            return json.loads(_OVERRIDES_FILE.read_text(encoding="utf-8"))
+        except Exception as e:
+            log.warning(f"Could not read skill overrides: {e}")
+    return {}
+
+
+def _save_overrides(data: dict[str, str]) -> None:
+    _OVERRIDES_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def get_skill(key: str, **ctx) -> str:
+    """Return the current text for a skill (override or default), placeholders filled."""
+    if key not in SKILLS:
+        return ""
+    overrides = _load_overrides()
+    text = overrides.get(key)
+    if text is None:
+        text = SKILLS[key]["default"]
+    for k, v in ctx.items():
+        text = text.replace("{" + k + "}", str(v))
+    return text
+
+
+def list_skills() -> list[dict]:
+    """All skills with current text + default, for the Settings editor."""
+    overrides = _load_overrides()
+    out = []
+    for key, meta in SKILLS.items():
+        out.append({
+            "key": key,
+            "label": meta["label"],
+            "description": meta["description"],
+            "text": overrides.get(key, meta["default"]),
+            "default": meta["default"],
+            "overridden": key in overrides,
+        })
+    return out
+
+
+def set_skill(key: str, text: str) -> None:
+    if key not in SKILLS:
+        raise KeyError(key)
+    overrides = _load_overrides()
+    overrides[key] = text
+    _save_overrides(overrides)
+    log.info(f"Skill '{key}' overridden ({len(text)} chars)")
+
+
+def reset_skill(key: str) -> None:
+    overrides = _load_overrides()
+    if key in overrides:
+        del overrides[key]
+        _save_overrides(overrides)
+        log.info(f"Skill '{key}' reset to default")
+
+
+def _fill(text: str, ctx: dict) -> str:
+    for k, v in ctx.items():
+        text = text.replace("{" + k + "}", str(v))
+    return text
+
+
+def apply_overrides(prompt: str, **ctx) -> str:
+    """Given the fully-built system prompt, swap in any user-overridden skill
+    blocks. We locate the default text (with placeholders filled the same way the
+    prompt filled them) and replace it with the override. If a default no longer
+    appears verbatim (code drift), we skip it and log — the prompt stays valid."""
+    overrides = _load_overrides()
+    if not overrides:
+        return prompt
+    for key, text in overrides.items():
+        meta = SKILLS.get(key)
+        if not meta:
+            continue
+        default_filled = _fill(meta["default"], ctx)
+        override_filled = _fill(text, ctx)
+        if default_filled and default_filled in prompt:
+            prompt = prompt.replace(default_filled, override_filled)
+        else:
+            log.warning(f"Skill '{key}' override not applied — default text not found in prompt (code drift?).")
+    return prompt

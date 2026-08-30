@@ -175,7 +175,8 @@ async def extract_meeting(transcript: str) -> dict:
 
 
 async def transcribe_and_store(audio: np.ndarray | None) -> dict:
-    """Transcribe mixed audio, extract, and store a Meeting row. Returns its dict."""
+    """Transcribe mixed audio, extract, store a Meeting row AND write a Markdown
+    note so the capture actually shows up in the Notes panel. Returns its dict."""
     from audio.listener import get_listener
     from db.database import session_scope
     from db.models import Meeting
@@ -183,6 +184,8 @@ async def transcribe_and_store(audio: np.ndarray | None) -> dict:
     transcript = ""
     if audio is not None and len(audio):
         transcript = await asyncio.to_thread(get_listener().transcribe, audio)
+
+    duration_s = (len(audio) / _WHISPER_SR) if audio is not None else 0
 
     info = await extract_meeting(transcript)
     action_items_json = json.dumps(info["action_items"])
@@ -196,8 +199,65 @@ async def transcribe_and_store(audio: np.ndarray | None) -> dict:
         s.flush()
         result = {"id": m.id, "title": m.title, "summary": m.summary,
                   "action_items": info["action_items"], "has_transcript": bool(transcript)}
+
+    # Write the note file so it appears in the Notes panel immediately.
+    try:
+        note_name = _write_meeting_note(info, transcript, duration_s)
+        result["note"] = note_name
+    except Exception as e:
+        log.error(f"Could not write meeting note: {e}")
+
     log.info(f"📝 Meeting stored: {result['title']} ({len(transcript)} transcript chars)")
     return result
+
+
+def _write_meeting_note(info: dict, transcript: str, duration_s: float) -> str:
+    """Render the captured meeting as a Markdown note in cfg.NOTES_DIR."""
+    now = datetime.now()
+    d = cfg.NOTES_DIR
+    d.mkdir(parents=True, exist_ok=True)
+
+    safe_title = "".join(c for c in info["title"] if c.isalnum() or c in " -_").strip() or "Meeting"
+    fname = f"{now:%Y-%m-%d %H%M} {safe_title}"[:80].strip()
+    path = d / f"{fname}.md"
+
+    lines = [
+        "---",
+        f"type: meeting",
+        f"date: {now:%Y-%m-%d %H:%M}",
+        f"duration_min: {round(duration_s / 60, 1)}",
+        "---",
+        "",
+        f"# {info['title']}",
+        f"_Captured {now:%A, %d %b %Y at %H:%M} · {round(duration_s / 60, 1)} min_",
+        "",
+        "## Summary",
+        info["summary"] or "_(no summary)_",
+        "",
+        "## Action items",
+    ]
+    if info["action_items"]:
+        lines += [f"- [ ] {item}" for item in info["action_items"]]
+    else:
+        lines.append("_None captured._")
+    lines += ["", "## Transcript"]
+    if transcript.strip():
+        lines.append(transcript.strip())
+    else:
+        # Never leave the note blank — explain why there's no transcript so the
+        # user knows it's an audio-capture issue, not a lost meeting.
+        lines.append(
+            "_No speech was transcribed._ This usually means the meeting audio "
+            "wasn't reaching the recorder: check that Windows isn't muting the "
+            "output device, that the meeting app (Teams/Zoom) is actually playing "
+            "through the default speakers, and that JARVIS has microphone access. "
+            "The recorder mixes system audio (other people) with your mic; if both "
+            "were silent or the loopback device was unavailable, nothing is captured."
+        )
+
+    path.write_text("\n".join(lines), encoding="utf-8")
+    log.info(f"📝 Meeting note written → {path}")
+    return path.stem
 
 
 # module-level singleton

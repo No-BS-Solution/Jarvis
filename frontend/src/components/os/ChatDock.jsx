@@ -125,6 +125,11 @@ export default function ChatDock() {
     setChatActive(true);
   };
 
+  const startDay = () => {
+    send({ type: 'text_input', data: { text: 'Start my day' } });
+    setChatActive(true);
+  };
+
   return (
     <>
       {/* main conversation window — always visible now that it's the primary surface */}
@@ -141,6 +146,15 @@ export default function ChatDock() {
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--ok)' }} />
             <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>Apprentice</span>
             <span style={{ flex: 1 }} />
+            <button onClick={startDay} disabled={busy} title="Read today's calendar & email, then set HRM to Work from home"
+              className="glass-hoverable"
+              style={{
+                height: 30, padding: '0 12px', borderRadius: 8, cursor: busy ? 'default' : 'pointer', marginRight: 6,
+                border: '1px solid var(--glass-border)', background: 'var(--os-accent-soft)',
+                color: 'var(--os-accent)', fontSize: 12.5, fontWeight: 700, opacity: busy ? 0.5 : 1,
+              }}>
+              ☀️ Start day
+            </button>
             <button onClick={doNewChat} title="Start a new chat"
               className="glass-hoverable"
               style={{

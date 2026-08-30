@@ -18,8 +18,19 @@ import ApprovalModal from './components/monitoring/ApprovalModal';
 import NotesPanel from './components/notes/NotesPanel';
 import SettingsPanel from './components/settings/SettingsPanel';
 import Interview from './components/apprentice/Interview';
+import MiniWidget from './components/os/MiniWidget';
+
+// The floating Flow-style quick bar runs in its own frameless window, opened
+// with ?mini=1. It shares nothing with the full desktop shell below.
+const IS_MINI = typeof window !== 'undefined'
+  && new URLSearchParams(window.location.search).get('mini') === '1';
 
 export default function App() {
+  if (IS_MINI) return <MiniWidget />;
+  return <DesktopApp />;
+}
+
+function DesktopApp() {
   const { refresh } = useWorkers();
   useDashboardSocket('ws://localhost:8000/ws', () => refresh());
   const { loading, apprentice, interviewDone, questions, submitInterview } = useApprentice();
