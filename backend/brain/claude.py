@@ -724,9 +724,14 @@ TOOLS = _dedupe_by_name(TOOLS + DESKTOP_TOOLS)
 
 # ── System Prompt ─────────────────────────────────────────────
 def _build_system_prompt() -> str:
+    import os as _os_mod
     prefs = get_preferences()
     prefs_block = get_preferences_for_prompt()
     profile_block = get_profile_for_prompt()
+    # HRM (attendance) page used by the "start my day" routine. Overridable via env.
+    hrm_url = _os_mod.getenv("JARVIS_HRM_URL", "https://hrm.htec.rs/#/personal-worklog?personId=1297")
+
+    from skills_registry import apply_overrides
 
     notes_pref = prefs.get("notes_app", "google_keep")
     if notes_pref == "google_keep":
@@ -766,7 +771,7 @@ def _build_system_prompt() -> str:
     lang_map = {"english": "English", "serbian": "Serbian", "slovenian": "Slovenian"}
     default_lang = lang_map.get(lang_pref, "English")
 
-    return (
+    prompt = (
         f"You are JARVIS, {cfg.USERNAME}'s personal AI apprentice. You learn how they work and take over "
         f"simple tasks as them. You are direct, precise, and efficient.\n"
         f"FORMAT every answer as clean, scannable Markdown: a short **bold** heading when useful, bullet points "
@@ -860,6 +865,19 @@ def _build_system_prompt() -> str:
         f"  Then ONE combined summary GROUPED BY SOURCE — 'Teams — <account A>', 'Teams — <account B>', 'Email' — "
         f"today's items with times, chronological, urgent flagged. Auth wall on any account = note it, continue "
         f"(never sign in).\n"
+        f"🌅 \"START MY DAY\" / \"start day\" / \"begin my day\" — a superset of the agenda routine. Do BOTH, in ONE turn:\n"
+        f"  (A) Run the FULL 'what do I have today' multi-source routine above (Teams calendars across every account "
+        f"+ fresh email + schedule the meeting reminders) and give the combined grouped summary.\n"
+        f"  (B) THEN set the HRM attendance status to Work from home:\n"
+        f"      1. Reuse an existing HRM tab if one is already open in the browser (list_windows / check tabs and "
+        f"switch to it); otherwise open {hrm_url} .\n"
+        f"      2. At the TOP-RIGHT of the HRM page there is a status control currently showing 'Offline' — click it "
+        f"to open its dropdown (use ui_inspect to find the 'Offline' control; screenshot only as a last resort).\n"
+        f"      3. In the dropdown, click 'Work from home'. Confirm the status now reads 'Work from home'.\n"
+        f"      If HRM shows a sign-in / auth wall, STOP that part and tell the user to sign in (never enter "
+        f"credentials) — but still deliver the agenda summary from step A.\n"
+        f"  Finish with a short 'Good morning' style recap: your day + confirmation that HRM is set to Work from home "
+        f"(or what blocked it).\n"
         f"📧 CHECKING EMAIL — ALWAYS try read_emails FIRST. It reads ALL the user's configured mailboxes headless "
         f"over IMAP (no browser, no screenshots, no clicking), covers every account at once, and returns real unread "
         f"mail as text — it is the fastest, cheapest and most reliable path. Do NOT open a browser or the Outlook app "
@@ -941,6 +959,25 @@ def _build_system_prompt() -> str:
         f"SCREEN & VISION:\n"
         f"You can SEE the user's screen. NEVER say you can't see it.\n"
         f"There is a 5-second cooldown between screenshots.\n"
+        + _custom_instructions_block()
+    )
+    # Swap in any user-edited skill blocks (Settings → Skills).
+    return apply_overrides(prompt, hrm_url=hrm_url)
+
+
+def _custom_instructions_block() -> str:
+    """User-authored instructions (edited in Settings → Fine-tune JARVIS). These
+    are appended LAST so they can override or add to the defaults above."""
+    try:
+        from instructions import get_custom_instructions
+        text = (get_custom_instructions() or "").strip()
+    except Exception:
+        text = ""
+    if not text:
+        return ""
+    return (
+        "\n\n════════ USER'S OWN INSTRUCTIONS (highest priority — follow these) ════════\n"
+        + text + "\n"
     )
 
 

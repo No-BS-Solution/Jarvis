@@ -5,6 +5,13 @@ import { useAppStore } from '../../store/appStore';
 import { api } from '../../api';
 import EmailAccounts from './EmailAccounts';
 import WallpaperPicker from './WallpaperPicker';
+import CustomInstructions from './CustomInstructions';
+import SkillsEditor from './SkillsEditor';
+import BackupPanel from './BackupPanel';
+
+function Divider() {
+  return <div style={{ height: 1, background: 'var(--glass-border)', margin: '6px 0' }} />;
+}
 
 /**
  * Working settings — default-app preferences. Slides in full-width from the left.
@@ -72,6 +79,15 @@ export default function SettingsPanel() {
         <WallpaperPicker />
 
         <EmailAccounts />
+
+        <Divider />
+        <CustomInstructions />
+
+        <Divider />
+        <SkillsEditor />
+
+        <Divider />
+        <BackupPanel />
       </div>
     </SlideOver>
   );

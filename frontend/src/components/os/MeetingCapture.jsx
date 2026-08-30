@@ -56,11 +56,15 @@ export default function MeetingCapture() {
       title={recording ? `Stop & summarise · ${mmss}` : 'Capture a meeting (Teams/Zoom/in-person)'}
       className="glass-hoverable"
       style={{
-        width: 40, height: 40, borderRadius: '50%', border: 'none', lineHeight: 0,
-        cursor: busy ? 'default' : 'pointer', color: '#fff',
+        width: 40, height: 40, borderRadius: '50%', lineHeight: 0,
+        cursor: busy ? 'default' : 'pointer',
+        color: recording ? '#fff' : '#e5484d',
+        border: recording ? 'none' : '1px solid var(--glass-border)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        background: recording ? '#e5484d' : 'transparent',
-        boxShadow: recording ? '0 0 0 2px rgba(229,72,77,0.55)' : 'none',
+        background: recording ? '#e5484d' : 'var(--glass-strong)',
+        backdropFilter: recording ? 'none' : 'blur(14px)',
+        WebkitBackdropFilter: recording ? 'none' : 'blur(14px)',
+        boxShadow: recording ? '0 0 0 2px rgba(229,72,77,0.55)' : 'var(--glass-shadow)',
         opacity: busy ? 0.6 : 1,
         animation: recording ? 'runPulse 1.4s ease-in-out infinite' : 'none',
       }}

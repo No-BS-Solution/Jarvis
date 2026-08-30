@@ -17,6 +17,9 @@ body {
 button { font-family: inherit; }
 input, textarea { font-family: inherit; }
 
+/* Floating mini widget — readable placeholder over the light glass capsule */
+.mini-input::placeholder { color: #7a7a84; opacity: 1; }
+
 /* ── Shared animations ─────────────────────────────────────── */
 @keyframes pulse {
   0%, 100% { box-shadow: 0 0 0 0 var(--glow-running); }

@@ -11,6 +11,7 @@ export default function TeachingOverlay({ onSaved }) {
   const teachingActive = useAppStore((s) => s.teachingActive);
   const teachingWorkerId = useAppStore((s) => s.teachingWorkerId);
   const stopTeaching = useAppStore((s) => s.stopTeaching);
+  const setToast = useAppStore((s) => s.setToast);
   const [saving, setSaving] = React.useState(false);
 
   if (!teachingActive) return null;
@@ -22,10 +23,19 @@ export default function TeachingOverlay({ onSaved }) {
       const steps = res.steps || [];
       if (steps.length) {
         await api.saveWorkflow(teachingWorkerId, { steps });
+        setToast({ text: `Learned a skill: ${steps.length} step${steps.length > 1 ? 's' : ''} saved ✓ — see it in the apprentice's skills.`, tone: 'ok' });
+      } else {
+        // Zero steps almost always means capture saw nothing — surface it instead
+        // of silently "succeeding", which is what made this feel broken.
+        setToast({
+          text: "Nothing was captured. Do the task in normal (non-elevated) apps while REC is on — if the target app runs as administrator it blocks recording. Try again.",
+          tone: 'error',
+        });
       }
       onSaved?.(steps);
     } catch (e) {
       console.error('teaching stop failed', e);
+      setToast({ text: 'Could not save the skill — the recorder errored. Check the backend log.', tone: 'error' });
     } finally {
       setSaving(false);
       stopTeaching();
