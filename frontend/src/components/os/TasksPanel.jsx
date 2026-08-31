@@ -15,6 +15,7 @@ export default function TasksPanel() {
   const tasksVersion = useAppStore((s) => s.tasksVersion);
   const [tasks, setTasks] = useState([]);
   const [text, setText] = useState('');
+  const [category, setCategory] = useState('private'); // which list a new task goes to
   const [loading, setLoading] = useState(false);
   const [suggestions, setSuggestions] = useState([]);
   const [suggesting, setSuggesting] = useState(false);
@@ -34,13 +35,14 @@ export default function TasksPanel() {
     const t = text.trim();
     if (!t) return;
     setText('');
-    try { await api.addTask(t); } catch { /* noop */ }
+    try { await api.addTask(t, category); } catch { /* noop */ }
     refresh();
   };
   const complete = async (id) => { try { await api.completeTask(id); } catch { /* noop */ } refresh(); };
   const reopen = async (id) => { try { await api.reopenTask(id); } catch { /* noop */ } refresh(); };
   const del = async (id) => { try { await api.deleteTask(id); } catch { /* noop */ } refresh(); };
   const accept = async (id) => { try { await api.acceptTask(id); } catch { /* noop */ } refresh(); };
+  const move = async (id, cat) => { try { await api.setTaskCategory(id, cat); } catch { /* noop */ } refresh(); };
 
   const suggest = async () => {
     setSuggesting(true);
@@ -56,19 +58,70 @@ export default function TasksPanel() {
   };
   const dismissSuggestion = (s) => setSuggestions((prev) => prev.filter((x) => x.text !== s.text));
 
+  const catOf = (t) => (t.category === 'business' ? 'business' : 'private');
   const pendingTasks = tasks.filter((t) => t.pending && !t.done);
   const openTasks = tasks.filter((t) => !t.done && !t.pending);
   const doneTasks = tasks.filter((t) => t.done);
+  const businessOpen = openTasks.filter((t) => catOf(t) === 'business');
+  const privateOpen = openTasks.filter((t) => catOf(t) === 'private');
+
+  const TaskRow = (t) => (
+    <div key={t.id} className="glass-hoverable"
+      style={{
+        display: 'flex', alignItems: 'center', gap: 12, padding: '11px 14px',
+        background: 'var(--glass-strong)', border: '1px solid var(--glass-border)', borderRadius: 12,
+      }}>
+      <button onClick={() => complete(t.id)} title="Mark done"
+        style={{
+          width: 22, height: 22, borderRadius: 6, flexShrink: 0, cursor: 'pointer',
+          border: '2px solid var(--os-accent)', background: 'transparent',
+        }} />
+      <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: 'var(--ink)' }}>{t.text}</span>
+      {/* move between lists */}
+      <button onClick={() => move(t.id, catOf(t) === 'business' ? 'private' : 'business')}
+        title={catOf(t) === 'business' ? 'Move to Private' : 'Move to Business'}
+        style={{ height: 26, padding: '0 9px', borderRadius: 7, cursor: 'pointer', flexShrink: 0,
+          border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 11, fontWeight: 700 }}>
+        {catOf(t) === 'business' ? '→ Private' : '→ Business'}
+      </button>
+      <button onClick={() => del(t.id)} title="Delete"
+        style={{ width: 26, height: 26, borderRadius: 7, cursor: 'pointer', flexShrink: 0,
+          border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 13, lineHeight: 0 }}>✕</button>
+    </div>
+  );
+
+  const Section = ({ label, items }) => (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-3)', margin: '0 2px 8px', textTransform: 'uppercase', letterSpacing: 0.3 }}>
+        {label} ({items.length})
+      </div>
+      {items.length === 0
+        ? <div style={{ color: 'var(--ink-3)', fontSize: 13, margin: '0 2px' }}>Nothing here.</div>
+        : <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{items.map(TaskRow)}</div>}
+    </div>
+  );
 
   return (
     <SlideOver open={open} onClose={() => setOpen(false)} title="To-do"
       icon={<span style={{ color: 'var(--os-accent)', display: 'flex' }}><CheckIcon /></span>}>
       <div style={{ maxWidth: 620, margin: '0 auto' }}>
-        {/* add */}
+        {/* add — pick which list it goes to */}
+        <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+          {['private', 'business'].map((c) => (
+            <button key={c} onClick={() => setCategory(c)}
+              style={{
+                height: 30, padding: '0 14px', borderRadius: 8, cursor: 'pointer', fontSize: 12.5, fontWeight: 700,
+                textTransform: 'capitalize',
+                border: category === c ? '1px solid var(--os-accent)' : '1px solid var(--glass-border)',
+                background: category === c ? 'var(--os-accent-soft)' : 'var(--glass)',
+                color: category === c ? 'var(--os-accent)' : 'var(--ink-3)',
+              }}>{c === 'private' ? '🔒 Private' : '💼 Business'}</button>
+          ))}
+        </div>
         <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
           <input value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') add(); }}
-            placeholder="Add a task and press Enter…"
+            placeholder={`Add a ${category} task and press Enter…`}
             style={{
               flex: 1, height: 40, padding: '0 14px', borderRadius: 10, fontSize: 14,
               border: '1px solid var(--glass-border)', background: 'rgba(255,255,255,0.9)',
@@ -155,31 +208,18 @@ export default function TasksPanel() {
 
         {loading && tasks.length === 0 && <div style={{ color: 'var(--ink-3)', fontSize: 13 }}>Loading…</div>}
 
-        {/* open tasks */}
+        {/* open tasks — split into Business and Private */}
         {openTasks.length === 0 && !loading && (
           <div style={{ color: 'var(--ink-3)', fontSize: 13, marginBottom: 10 }}>
             Nothing to do 🎉 — add something above, or just tell JARVIS "remind me to…".
           </div>
         )}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {openTasks.map((t) => (
-            <div key={t.id} className="glass-hoverable"
-              style={{
-                display: 'flex', alignItems: 'center', gap: 12, padding: '11px 14px',
-                background: 'var(--glass-strong)', border: '1px solid var(--glass-border)', borderRadius: 12,
-              }}>
-              <button onClick={() => complete(t.id)} title="Mark done"
-                style={{
-                  width: 22, height: 22, borderRadius: 6, flexShrink: 0, cursor: 'pointer',
-                  border: '2px solid var(--os-accent)', background: 'transparent',
-                }} />
-              <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: 'var(--ink)' }}>{t.text}</span>
-              <button onClick={() => del(t.id)} title="Delete"
-                style={{ width: 26, height: 26, borderRadius: 7, cursor: 'pointer', flexShrink: 0,
-                  border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 13, lineHeight: 0 }}>✕</button>
-            </div>
-          ))}
-        </div>
+        {openTasks.length > 0 && (
+          <>
+            <Section label="💼 Business" items={businessOpen} />
+            <Section label="🔒 Private" items={privateOpen} />
+          </>
+        )}
 
         {/* done */}
         {doneTasks.length > 0 && (

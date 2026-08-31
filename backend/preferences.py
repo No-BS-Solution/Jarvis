@@ -124,7 +124,28 @@ PREFERENCE_SCHEMA: dict[str, dict[str, Any]] = {
         ],
         "default": "english",
     },
+    "private_todo_telegram_hours": {
+        "label": "Private to-do → Telegram",
+        "description": "How often to send your PRIVATE to-do list to Telegram",
+        "options": [
+            {"value": "0",  "label": "Off"},
+            {"value": "1",  "label": "Every hour"},
+            {"value": "2",  "label": "Every 2 hours"},
+            {"value": "3",  "label": "Every 3 hours"},
+            {"value": "4",  "label": "Every 4 hours"},
+            {"value": "6",  "label": "Every 6 hours"},
+            {"value": "8",  "label": "Every 8 hours"},
+            {"value": "12", "label": "Every 12 hours"},
+            {"value": "24", "label": "Once a day"},
+        ],
+        "default": "2",
+        "prompt": False,  # a behaviour setting, not an app-choice for the prompt block
+    },
 }
+
+# Preference keys that are NOT default-app choices, so they're kept out of the
+# app-preferences block injected into the system prompt.
+_NON_PROMPT_KEYS = {k for k, v in PREFERENCE_SCHEMA.items() if v.get("prompt") is False}
 
 
 def _load_raw() -> dict[str, str]:
@@ -235,6 +256,8 @@ def get_preferences_for_prompt() -> str:
     prefs = get_preferences()
     lines = ["USER'S DEFAULT APP PREFERENCES (always use these unless told otherwise):"]
     for key, value in prefs.items():
+        if key in _NON_PROMPT_KEYS:
+            continue
         schema = PREFERENCE_SCHEMA.get(key, {})
         label = schema.get("label", key)
         friendly = _APP_NAMES.get(value, value)

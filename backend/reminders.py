@@ -35,6 +35,99 @@ def setup(scheduler, deliver, emit) -> None:
     _scheduler, _deliver, _emit = scheduler, deliver, emit
     _register_checkin()
     _reload_persisted_reminders()
+    reschedule_private_todo_push()
+
+
+# ── private to-do → Telegram, every N hours (configurable in Settings) ────
+
+_PRIVATE_TODO_JOB_ID = "private_todo_telegram"
+
+
+def reschedule_private_todo_push() -> None:
+    """(Re)register the recurring 'send my PRIVATE to-do list to Telegram' job
+    from the user's preference. Called on startup and whenever settings change."""
+    if _scheduler is None:
+        return
+    try:
+        from preferences import get_preferences
+        hours = int(get_preferences().get("private_todo_telegram_hours", "2") or "0")
+    except Exception:
+        hours = 2
+    try:
+        _scheduler.remove_job(_PRIVATE_TODO_JOB_ID)
+    except Exception:
+        pass  # not scheduled yet
+    if hours <= 0:
+        log.info("📩 Private-to-do Telegram push is OFF")
+        return
+    _scheduler.add_job(
+        _send_private_todo, "interval", hours=hours,
+        id=_PRIVATE_TODO_JOB_ID, replace_existing=True,
+        coalesce=True, max_instances=1,
+    )
+    log.info(f"📩 Private-to-do Telegram push every {hours}h")
+
+
+async def _send_private_todo() -> None:
+    """Send the user's OPEN private tasks to Telegram (Telegram only, by design)."""
+    try:
+        tasks = tasks_store.list_tasks(open_only=True, category="private")
+    except Exception as e:
+        log.warning(f"private to-do push: could not read tasks: {e}")
+        return
+    if not tasks:
+        return  # nothing open → don't spam
+    lines = [f"• {t['text']}" for t in tasks[:20]]
+    body = "🔒 Your private to-do list:\n" + "\n".join(lines)
+    try:
+        from clients.telegram_client import send_telegram_message
+        await send_telegram_message(body)
+        log.info(f"📩 Sent {len(tasks)} private task(s) to Telegram")
+    except Exception as e:
+        log.warning(f"private to-do push failed: {e}")
+
+
+async def send_private_todo_now() -> None:
+    """Manual trigger (for the tool / testing)."""
+    await _send_private_todo()
+
+
+# ── list / cancel persisted reminders (for the assistant tools) ──────────
+
+def list_reminders_text() -> str:
+    """Human-readable list of upcoming reminders (for the assistant to relay)."""
+    import reminders_store
+    items = reminders_store.upcoming()
+    if not items:
+        return "You have no upcoming reminders."
+    out = ["Upcoming reminders:"]
+    for it in items:
+        try:
+            when = datetime.fromisoformat(it["fire_at"]).strftime("%a %d %b %H:%M")
+        except Exception:
+            when = it.get("fire_at", "?")
+        out.append(f"  • [{it['id']}] {when} — {it['message']}")
+    return "\n".join(out)
+
+
+def cancel_reminder(id_or_text: str) -> str:
+    """Cancel a reminder by id or a text match; unschedules and deletes it."""
+    import reminders_store
+    key = (id_or_text or "").strip().lower()
+    hit = None
+    for it in reminders_store.upcoming():
+        if it["id"].lower() == key or key and key in it["message"].lower():
+            hit = it
+            break
+    if not hit:
+        return f"No matching upcoming reminder for '{id_or_text}'."
+    reminders_store.delete(hit["id"])
+    if _scheduler is not None:
+        try:
+            _scheduler.remove_job(f"rem-{hit['id']}")
+        except Exception:
+            pass
+    return f"Cancelled reminder: {hit['message']}"
 
 
 # ── persistent one-off reminders (survive restart) ───────────────────────

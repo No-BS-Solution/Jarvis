@@ -215,7 +215,7 @@ async def transcribe_and_store(audio: np.ndarray | None) -> dict:
         n = 0
         for item in info["action_items"]:
             text = str(item).strip()
-            if text and tasks_store.add_task(text, pending=True, source=f"Meeting: {info['title']}"):
+            if text and tasks_store.add_task(text, pending=True, source=f"Meeting: {info['title']}", category="business"):
                 n += 1
         result["proposed_tasks"] = n
         if n:
