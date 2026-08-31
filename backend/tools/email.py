@@ -198,31 +198,21 @@ async def get_emails(limit: int = 10, sender: Optional[str] = None) -> str:
             f"browser to work around this; just relay this to the user in one short line."
         )
 
-    # Neither IMAP nor Gmail OAuth configured → do NOT fake data. Tell the agent
-    # to read the user's REAL, already-logged-in mail via the browser (no password).
+    # Neither IMAP accounts nor Gmail OAuth configured. Do NOT open a browser or
+    # screenshot Gmail — the user has explicitly asked never to do that (it opens
+    # duplicate tabs and burns the action budget). Hand back so they connect IMAP.
     if not _CREDENTIALS_FILE.exists():
-        log.info("📧 No email API/IMAP configured — instructing browser read")
+        log.info("📧 No email API/IMAP configured — handing back (no browser)")
         return (
-            "EMAIL_NOT_CONNECTED: No email API/IMAP (fine — no password needed). Read the user's REAL mail by "
-            "SCREENSHOTTING their already-logged-in inbox and READING the list. Do NOT click into individual emails "
-            "and do NOT use demo data.\n"
-            "⚠️ THIS IS A MULTI-STEP TASK — DO NOT STOP AFTER OPENING THE TAB. Opening Gmail is only step 1; "
-            "keep going in THIS SAME turn through every step below until you have actually READ the inbox and "
-            "written the summary. Do not hand control back to the user after just opening the tab.\n"
-            "CHECK EVERY ACCOUNT (the user has more than one) and read ONLY genuinely UNREAD messages "
-            "(bold rows / the 'Unread' section) — do NOT re-list mail that is already read, or you'll keep "
-            "repeating the same old emails.\n"
-            "HOW (this is reliable — you're only reading, not clicking):\n"
-            "  1. Gmail account 1: open_application('https://mail.google.com/mail/u/0/'), wait ~2s, get_screen_state, "
-            "and read the UNREAD (bold) rows only. Note the account address (top-right).\n"
-            "  2. Gmail account 2: open_application('https://mail.google.com/mail/u/1/'), get_screen_state, read UNREAD "
-            "rows. If the address (top-right) is the SAME as account 1, there's only one Gmail — say so and skip.\n"
-            "  3. Business Outlook: open_application('https://outlook.office.com/mail/'), get_screen_state, read UNREAD "
-            "rows. If not logged in, note that and move on.\n"
-            "  4. Do NOT click into individual emails. Continue through ALL steps in this same turn — never stop after "
-            "just opening a tab.\n"
-            "  5. When done, RETURN TO JARVIS and write the summary as your final answer, GROUPED BY ACCOUNT, listing "
-            "only what's new/unread and what needs attention."
+            "EMAIL_NOT_CONNECTED: No mailbox is set up for headless reading, so I can't check email this turn. "
+            "Do NOT open a browser, do NOT open Gmail, and do NOT take screenshots to read mail — the user has "
+            "explicitly forbidden that.\n"
+            "Hand back to the user in ONE short line: to read email automatically, open Settings → Email accounts "
+            "and add each mailbox with an APP PASSWORD (Gmail: a 16-char app password with 2-Step Verification "
+            "enabled; not the normal login password). Then I'll read all accounts instantly over IMAP, headlessly.\n"
+            "EXCEPTION — business Outlook that can't use IMAP: ONLY if the Outlook DESKTOP app is already open, you "
+            "MAY read its unread list by UI AUTOMATION (ui_focus('Outlook') → ui_inspect), token-free — never a "
+            "browser, never a screenshot, never sign in."
         )
 
     def _fetch() -> str:
