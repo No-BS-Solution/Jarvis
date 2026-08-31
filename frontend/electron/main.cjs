@@ -5,7 +5,7 @@
  * backend when packaged. CommonJS (.cjs) so `require` works under "type":"module".
  */
 
-const { app, BrowserWindow, globalShortcut, ipcMain, Notification, Menu, clipboard, screen } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, Notification, Menu, Tray, clipboard, screen } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 
@@ -64,6 +64,8 @@ const VITE_URL = process.env.VITE_DEV_URL || 'http://localhost:5173';
 
 let mainWindow;
 let backendProc = null;
+let tray = null;
+let isQuitting = false;
 
 function startBackend() {
   if (isDev) return; // in dev the user runs the backend separately
@@ -83,7 +85,15 @@ function startBackend() {
 
 function stopBackend() {
   if (backendProc) {
-    try { backendProc.kill(); } catch (e) { /* noop */ }
+    try {
+      // On Windows python may spawn children; kill the whole tree so no stray
+      // process lingers and blocks the next installer from closing JARVIS.
+      if (process.platform === 'win32' && backendProc.pid) {
+        spawn('taskkill', ['/pid', String(backendProc.pid), '/T', '/F'], { windowsHide: true });
+      } else {
+        backendProc.kill();
+      }
+    } catch (e) { /* noop */ }
     backendProc = null;
   }
 }
@@ -122,6 +132,12 @@ function createWindow() {
   // it again explicitly once the window exists.
   try { mainWindow.setIcon(ICON_PATH); } catch (e) { /* noop */ }
 
+  // Closing the window (frameless X → jarvis:close) hides JARVIS to the tray
+  // instead of quitting, so the backend and floating widget keep running. Use
+  // the tray's "Quit JARVIS" (or Cmd/Ctrl+Shift+J) to fully exit.
+  mainWindow.on('close', (e) => {
+    if (!isQuitting) { e.preventDefault(); mainWindow.hide(); }
+  });
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
@@ -246,8 +262,42 @@ if (process.platform === 'win32') {
   try { app.setAppUserModelId('com.jarvis.apprentice'); } catch (e) { /* noop */ }
 }
 
+// ── System tray ────────────────────────────────────────────────────────────
+// A persistent tray icon so JARVIS can be reopened or fully quit even when all
+// windows are hidden. Right-click for the menu; left-click reopens the app.
+function createTray() {
+  if (tray) return;
+  try {
+    tray = new Tray(ICON_PATH);
+  } catch (e) {
+    console.error('[jarvis] tray create failed', e);
+    return;
+  }
+  tray.setToolTip('JARVIS');
+  const menu = Menu.buildFromTemplate([
+    { label: 'Open JARVIS', click: () => { if (!mainWindow) createWindow(); else bringToFront(); } },
+    { label: 'Toggle floating widget', click: () => toggleMini() },
+    { type: 'separator' },
+    { label: 'Quit JARVIS', click: () => { isQuitting = true; app.quit(); } },
+  ]);
+  tray.setContextMenu(menu);
+  // Left-click the tray icon → bring the main window forward.
+  tray.on('click', () => { if (!mainWindow) createWindow(); else bringToFront(); });
+}
+
+// Only ever one JARVIS instance: a second launch focuses the running one rather
+// than spawning another JARVIS.exe (stray copies are what block the installer).
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => { if (!mainWindow) createWindow(); else bringToFront(); });
+}
+
 app.whenReady().then(() => {
+  if (!gotLock) return;
   startBackend();
+  createTray();
   setTimeout(createWindow, isDev ? 0 : 2500);
   // Floating quick-actions widget (Flow-style). Give the app a moment to boot.
   setTimeout(createMiniWindow, isDev ? 400 : 3000);
@@ -268,5 +318,10 @@ app.whenReady().then(() => {
 
 app.on('will-quit', stopBackend);
 app.on('before-quit', stopBackend);
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+// With a tray icon, keep running in the background when every window is closed;
+// only the tray's "Quit JARVIS" (isQuitting) actually exits.
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin' && (isQuitting || !tray)) app.quit();
+});
+app.on('before-quit', () => { isQuitting = true; });
 app.on('will-quit', () => { globalShortcut.unregisterAll(); });

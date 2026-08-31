@@ -17,7 +17,6 @@ import AmbiguityModal from './components/monitoring/AmbiguityModal';
 import ApprovalModal from './components/monitoring/ApprovalModal';
 import NotesPanel from './components/notes/NotesPanel';
 import SettingsPanel from './components/settings/SettingsPanel';
-import Interview from './components/apprentice/Interview';
 import MiniWidget from './components/os/MiniWidget';
 
 // The floating Flow-style quick bar runs in its own frameless window, opened
@@ -33,7 +32,7 @@ export default function App() {
 function DesktopApp() {
   const { refresh } = useWorkers();
   useDashboardSocket('ws://localhost:8000/ws', () => refresh());
-  const { loading, apprentice, interviewDone, questions, submitInterview } = useApprentice();
+  const { apprentice } = useApprentice();
 
   const selectedWorkerId = useAppStore((s) => s.selectedWorkerId);
   const selectWorker = useAppStore((s) => s.selectWorker);
@@ -50,17 +49,11 @@ function DesktopApp() {
   }, [toast, setToast]);
 
   useEffect(() => {
-    if (apprentice && interviewDone && !selectedWorkerId) selectWorker(apprentice.id);
-  }, [apprentice, interviewDone, selectedWorkerId, selectWorker]);
+    if (apprentice && !selectedWorkerId) selectWorker(apprentice.id);
+  }, [apprentice, selectedWorkerId, selectWorker]);
 
-  if (!loading && apprentice && !interviewDone) {
-    return (
-      <Interview
-        questions={questions}
-        onComplete={async (answers) => { await submitInterview(answers); selectWorker(apprentice.id); refresh(); }}
-      />
-    );
-  }
+  // Onboarding interview intentionally skipped — the app opens straight to the
+  // desktop shell.
 
   return (
     <div style={{
