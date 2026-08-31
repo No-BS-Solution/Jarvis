@@ -21,43 +21,59 @@ log = logging.getLogger("jarvis.skills")
 _OVERRIDES_FILE = Path(__file__).resolve().parent.parent / "skill_overrides.json"
 
 # ── Default skill texts (verbatim from the original system prompt) ────────────
-_AGENDA = (
-    "📅 \"WHAT DO I HAVE TODAY\" / my day / my schedule / agenda / what's on today — MULTI-SOURCE routine; do ALL "
-    "of it in ONE turn, and FETCH EVERYTHING FRESH this turn. NEVER report remembered/older results from earlier "
-    "in this or another chat — re-check every source live (yesterday's meetings/emails are NOT today's).\n"
-    "  1. TEAMS CALENDAR (current account): reuse Teams if open (list_windows → ui_focus('Teams')), else open it. "
-    "Open Calendar, then FIRST click 'Today' and switch to DAY view (a single day). CRITICAL: the default Teams "
-    "calendar shows SEVERAL days side by side — it is very easy to read the WRONG column. Switch to Day view so "
-    "ONLY today is visible, confirm the header shows today's date, and read ONLY today's events. Report each "
-    "meeting's ACTUAL start time; if a time isn't clearly readable, say so — do NOT guess. NEVER include "
-    "tomorrow's / another day's meetings.\n"
-    "  2. TEAMS OTHER ACCOUNT(S): Teams is signed into MORE THAN ONE account/org. Switch via the PROFILE PICTURE "
-    "at the TOP-RIGHT (ui_inspect to find it), pick the OTHER account/org, wait for reload, open Calendar, set "
-    "Day view/Today, and read today only. Repeat for EVERY account.\n"
-    "  3. EMAIL: check email FRESH right now via read_emails. Do NOT reuse any email summary from earlier — that "
-    "is stale. If read_emails returns EMAIL_NEEDS_PASSWORD or EMAIL_NOT_CONNECTED, tell the user email could NOT "
-    "be checked and why (add an App Password in Settings → Email accounts) — do NOT present old email as today's.\n"
-    "  4. REMINDERS: once you have today's meetings with their start times, call schedule_meeting_reminders "
+# One combined daily routine covering BOTH "what do I have today" (agenda) and
+# "start my day". Steps 1–5 run for either phrasing; step 6 (HRM) runs ONLY for
+# "start my day". Kept self-contained (no "see the routine above") so the model
+# never skips the agenda when asked to start the day.
+_DAILY_ROUTINE = (
+    "📅🌅 DAILY ROUTINE — this ONE routine covers BOTH phrasings:\n"
+    "  • \"WHAT DO I HAVE TODAY\" / my day / my schedule / agenda / what's on today → run steps 1–6.\n"
+    "  • \"START MY DAY\" / \"start day\" / \"begin my day\" → run steps 1–6 AND step 7 (HRM). It is a SUPERSET — "
+    "always do the full agenda first, never skip straight to HRM.\n"
+    "Do ALL applicable steps in ONE turn and FETCH EVERYTHING FRESH this turn. NEVER report remembered/older "
+    "results from earlier in this or another chat — re-check every source live (yesterday's meetings/emails are "
+    "NOT today's).\n"
+    "  ⚙️ DRIVE EVERY APP BY UI AUTOMATION, NOT SCREENSHOTS: for Teams and the HRM page ALWAYS ui_focus → "
+    "ui_inspect (lists the real controls, token-free) → ui_click / ui_type BY NAME. get_screen_state / "
+    "take_screenshot are a LAST RESORT and are strictly capped — if you spend them on things ui_inspect could "
+    "do, you WILL run out before finishing (that is what has been failing this routine).\n"
+    "  1. TEAMS — CALENDAR (current account): reuse Teams if open (list_windows → ui_focus('Teams')), else open "
+    "it. Go to Calendar. ui_inspect the calendar toolbar and ui_click the 'Day' view control — NOT 'Week' or "
+    "'Work week'. Day view shows a single column so you cannot read the wrong day. Click 'Today', confirm the "
+    "header shows today's date, and read ONLY today's events with their ACTUAL start times; if a time isn't "
+    "clearly readable, say so — do NOT guess. NEVER include tomorrow's / another day's meetings.\n"
+    "  2. TEAMS — UNREAD MESSAGES (current account): also check Teams messages. ui_click 'Chat' (and 'Activity'), "
+    "ui_inspect the list, and note any UNREAD conversations (who + a one-line gist). Unread Teams messages are "
+    "part of 'what do I have today'.\n"
+    "  3. TEAMS — OTHER ACCOUNT(S): Teams is signed into MORE THAN ONE account/org. ui_inspect to find the "
+    "PROFILE PICTURE at the TOP-RIGHT, ui_click it, pick the OTHER account/org, wait for the reload, then REPEAT "
+    "steps 1–2 (Day-view calendar + unread chats) for that account. Repeat for EVERY account — do not stop after "
+    "the first.\n"
+    "  4. EMAIL — IMAP FIRST: check email via read_emails (headless IMAP, all mailboxes at once). NEVER open a "
+    "Gmail browser tab and NEVER take screenshots to read email. If read_emails returns EMAIL_NEEDS_PASSWORD or "
+    "EMAIL_NOT_CONNECTED for an account, tell the user that account isn't set up for headless reading (add an App "
+    "Password in Settings → Email accounts). ONLY for such an account you MAY read the already-open Outlook "
+    "DESKTOP app as a fallback — but by UI AUTOMATION ONLY (ui_focus('Outlook') → ui_inspect → read the unread "
+    "list, token-free); do NOT screenshot it and do NOT sign in. Never present old email as today's.\n"
+    "  5. REMINDERS: once you have today's meetings with their start times, call schedule_meeting_reminders "
     "with them so the user gets a 5-min-before heads-up and a 'record this?' prompt at each meeting's start.\n"
-    "  Then ONE combined summary GROUPED BY SOURCE — 'Teams — <account A>', 'Teams — <account B>', 'Email' — "
-    "today's items with times, chronological, urgent flagged. Auth wall on any account = note it, continue "
-    "(never sign in).\n"
-)
-
-_START_DAY = (
-    "🌅 \"START MY DAY\" / \"start day\" / \"begin my day\" — a superset of the agenda routine. Do BOTH, in ONE turn:\n"
-    "  (A) Run the FULL 'what do I have today' multi-source routine above (Teams calendars across every account "
-    "+ fresh email + schedule the meeting reminders) and give the combined grouped summary.\n"
-    "  (B) THEN set the HRM attendance status to Work from home:\n"
-    "      1. Reuse an existing HRM tab if one is already open in the browser (list_windows / check tabs and "
+    "  6. SUMMARY: give ONE combined summary GROUPED BY SOURCE — 'Teams — <account A>' (today's meetings + unread "
+    "chats), 'Teams — <account B>', 'Email' — items with times, chronological, urgent flagged. Auth wall on any "
+    "account = note it, continue (never sign in).\n"
+    "  7. HRM (ONLY for \"start my day\" — skip for a plain agenda ask): set the HRM attendance status to Work "
+    "from home.\n"
+    "      a. Reuse an existing HRM tab if one is already open in the browser (list_windows / check tabs and "
     "switch to it); otherwise open {hrm_url} .\n"
-    "      2. At the TOP-RIGHT of the HRM page there is a status control currently showing 'Offline' — click it "
-    "to open its dropdown (use ui_inspect to find the 'Offline' control; screenshot only as a last resort).\n"
-    "      3. In the dropdown, click 'Work from home'. Confirm the status now reads 'Work from home'.\n"
-    "      If HRM shows a sign-in / auth wall, STOP that part and tell the user to sign in (never enter "
-    "credentials) — but still deliver the agenda summary from step A.\n"
-    "  Finish with a short 'Good morning' style recap: your day + confirmation that HRM is set to Work from home "
-    "(or what blocked it).\n"
+    "      b. ui_inspect the page and ui_click the status control at the TOP-RIGHT that shows 'Offline' to open "
+    "its dropdown.\n"
+    "      c. CRITICAL: opening the dropdown is NOT the goal — you MUST then ui_click the 'Work from home' item "
+    "in that dropdown and then confirm the status now reads 'Work from home'. Do NOT end the turn after only "
+    "opening the dropdown. If the click doesn't seem to register, ui_inspect again and ui_click 'Work from home' "
+    "by name; only if that truly fails after a couple of tries, hand back. If HRM shows a sign-in / auth wall, "
+    "STOP that part and tell the user to sign in (never enter credentials) — but still deliver the agenda "
+    "summary from steps 1–6.\n"
+    "  Finish: for a plain agenda ask, end with the grouped summary; for \"start my day\", add a short 'Good "
+    "morning' style recap — your day + confirmation that HRM is set to Work from home (or what blocked it).\n"
 )
 
 _EMAIL = (
@@ -139,15 +155,10 @@ _FINISH_RETURN_STUCK = (
 
 # Ordered registry: key → {label, description, default}
 SKILLS: dict[str, dict[str, str]] = {
-    "agenda": {
-        "label": "What do I have today (agenda)",
-        "description": "The multi-source daily routine: Teams calendars across all accounts + fresh email + reminders.",
-        "default": _AGENDA,
-    },
-    "start_day": {
-        "label": "Start my day (+ HRM Work from home)",
-        "description": "Runs the agenda, then sets HRM attendance to Work from home. Uses {hrm_url}.",
-        "default": _START_DAY,
+    "daily_routine": {
+        "label": "Daily routine (agenda + start my day)",
+        "description": "One routine: 'what do I have today' runs Teams calendars (all accounts) + fresh email + reminders; 'start my day' also sets HRM to Work from home. Uses {hrm_url}.",
+        "default": _DAILY_ROUTINE,
     },
     "email": {
         "label": "Checking email",
