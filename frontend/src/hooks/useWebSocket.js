@@ -166,6 +166,17 @@ export function useWebSocket(url, { loadHistory = true } = {}) {
       case 'thinking':
         setState('thinking');
         setResponse('');
+        // Every window gets this broadcast. Show the user's message here too so
+        // the main window and the floating widget stay in sync. Dedupe: the
+        // window that sent it already added it optimistically (send()), so skip
+        // if the last message is the same user text.
+        if (data?.query) {
+          setMessages(prev => {
+            const last = prev[prev.length - 1];
+            if (last && last.role === 'user' && last.text === data.query) return prev;
+            return [...prev, { role: 'user', text: data.query, ts: Date.now() }];
+          });
+        }
         // Don't clear toolCalls here — multi-step tool loops need to keep previous calls visible
         break;
 

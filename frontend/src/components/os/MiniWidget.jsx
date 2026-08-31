@@ -17,6 +17,7 @@ export default function MiniWidget() {
   const { state, response, messages, send } = useWebSocket('ws://localhost:8000/ws', { loadHistory: false });
   const [value, setValue] = useState('');
   const [showBubble, setShowBubble] = useState(false);
+  const [dismissed, setDismissed] = useState(false); // user collapsed the reply card
   const [hover, setHover] = useState(false);
   const rootRef = useRef(null);
 
@@ -69,11 +70,14 @@ export default function MiniWidget() {
 
   const busy = ['thinking', 'responding'].includes(state);
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'jarvis');
-  const bubble = state === 'responding' && response ? response
+  const bubble = dismissed ? null
+    : state === 'responding' && response ? response
     : state === 'thinking' ? 'Thinking…'
     : showBubble ? lastAssistant?.text : null;
 
-  useEffect(() => { if (busy) setShowBubble(true); }, [busy]);
+  // A new turn (locally OR from the main window, via the broadcast) re-opens the
+  // card so you see fresh activity even after collapsing the previous reply.
+  useEffect(() => { if (busy) { setShowBubble(true); setDismissed(false); } }, [busy]);
 
   // Keep the frameless Electron window exactly as tall as our content so the
   // bubble isn't clipped and there's no dead transparent space to click through.
@@ -92,6 +96,7 @@ export default function MiniWidget() {
     if (!t) return;
     send({ type: 'text_input', data: { text: t } });
     setValue('');
+    setDismissed(false);
     setShowBubble(true);
   };
 
@@ -116,8 +121,9 @@ export default function MiniWidget() {
           }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 4 }}>
               <span style={{ fontSize: 10, fontWeight: 700, color: '#8a8a94', flex: 1, letterSpacing: 0.4 }}>JARVIS</span>
-              <button onClick={() => setShowBubble(false)}
-                style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#8a8a94', fontSize: 12, lineHeight: 1 }}>✕</button>
+              <button onClick={() => { setShowBubble(false); setDismissed(true); }}
+                title="Minimize"
+                style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#8a8a94', fontSize: 12, lineHeight: 1, WebkitAppRegion: 'no-drag' }}>✕</button>
             </div>
             <div className="md-body"><ReactMarkdown remarkPlugins={[remarkGfm]}>{bubble || ''}</ReactMarkdown></div>
           </div>

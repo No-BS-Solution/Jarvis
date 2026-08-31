@@ -689,8 +689,11 @@ async def _process_query(ws: WebSocket, user_text: str):
     log.info(f"Processing: {user_text[:80]}...")
 
     try:
-        # 1. Tell UI we're thinking
-        await manager.send(ws, MsgType.THINKING, {"query": user_text})
+        # 1. Tell UI we're thinking. BROADCAST the conversation stream to EVERY
+        # connected window (main app + floating widget) so they stay in sync —
+        # otherwise a reply to the widget never appears in the main window. Only
+        # audio (TTS) stays on the requesting socket, to avoid double playback.
+        await manager.broadcast(MsgType.THINKING, {"query": user_text})
 
         # 2. Add user message to memory + persistent history
         memory.add_user_message(user_text)
@@ -699,7 +702,7 @@ async def _process_query(ws: WebSocket, user_text: str):
         # 3. Run Gemini with tool loop
         # Set up browser step callback to send progress to frontend
         async def on_browser_step(summary, info, step_num):
-            await manager.send(ws, MsgType.BROWSER_STEP, {
+            await manager.broadcast(MsgType.BROWSER_STEP, {
                 "step": step_num,
                 "summary": summary,
                 "url": info.get("url", ""),
@@ -709,13 +712,13 @@ async def _process_query(ws: WebSocket, user_text: str):
         full_response = ""
         async for event in brain.chat(memory.get_messages(), on_browser_step=on_browser_step):
             if event["type"] == "tool_call":
-                await manager.send(ws, MsgType.TOOL_CALL, {
+                await manager.broadcast(MsgType.TOOL_CALL, {
                     "tool": event["tool"],
                     "input": event["input"],
                 })
 
             elif event["type"] == "tool_result":
-                await manager.send(ws, MsgType.TOOL_RESULT, {
+                await manager.broadcast(MsgType.TOOL_RESULT, {
                     "tool": event["tool"],
                     "summary": _summarize_tool_result(event["result"]),
                 })
@@ -723,10 +726,10 @@ async def _process_query(ws: WebSocket, user_text: str):
             elif event["type"] == "text_delta":
                 chunk = event["text"]
                 full_response += chunk
-                await manager.send(ws, MsgType.RESPONSE_TEXT, {"chunk": chunk})
+                await manager.broadcast(MsgType.RESPONSE_TEXT, {"chunk": chunk})
 
             elif event["type"] == "usage":
-                await manager.send(ws, MsgType.USAGE, {
+                await manager.broadcast(MsgType.USAGE, {
                     "model": event.get("model"), "input": event.get("input", 0),
                     "output": event.get("output", 0), "cache_read": event.get("cache_read", 0),
                     "cost_usd": event.get("cost_usd", 0),
@@ -741,7 +744,7 @@ async def _process_query(ws: WebSocket, user_text: str):
         memory.add_assistant_message(full_response)
         history_append('jarvis', full_response)
 
-        await manager.send(ws, MsgType.RESPONSE_DONE, {"text": full_response})
+        await manager.broadcast(MsgType.RESPONSE_DONE, {"text": full_response})
 
         # 5. TTS — stream audio to frontend
         if full_response.strip():
@@ -757,13 +760,13 @@ async def _process_query(ws: WebSocket, user_text: str):
 
     except asyncio.CancelledError:
         log.info("Query processing cancelled")
-        await manager.send(ws, MsgType.RESPONSE_DONE, {"text": "", "cancelled": True})
+        await manager.broadcast(MsgType.RESPONSE_DONE, {"text": "", "cancelled": True})
     except Exception as e:
         log.error(f"Pipeline error: {e}\n{traceback.format_exc()}")
         # Send a clean, user-friendly error message
         err_msg = _friendly_error(e)
-        await manager.send(ws, MsgType.ERROR, {"message": err_msg})
-        await manager.send(ws, MsgType.RESPONSE_DONE, {"text": "", "error": True})
+        await manager.broadcast(MsgType.ERROR, {"message": err_msg})
+        await manager.broadcast(MsgType.RESPONSE_DONE, {"text": "", "error": True})
     finally:
         _active_tasks.pop(id(ws), None)
 
