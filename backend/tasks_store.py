@@ -44,12 +44,26 @@ def _norm_category(category: str) -> str:
     return c if c in _CATEGORIES else "private"
 
 
+def _clean_iso(v: "str | None") -> "str | None":
+    """Normalise an ISO datetime string to naive local ISO, or None."""
+    if not v:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(v).replace("Z", "").strip())
+        if dt.tzinfo is not None:
+            dt = dt.replace(tzinfo=None)
+        return dt.replace(microsecond=0).isoformat()
+    except Exception:
+        return None
+
+
 def add_task(text: str, pending: bool = False, source: str = "",
-             category: str = "private") -> "dict | None":
+             category: str = "private", remind_at: "str | None" = None) -> "dict | None":
     """Add a task. pending=True marks it a PROPOSAL (e.g. a meeting action point)
     the user must Save before it becomes a real to-do; source is a short origin
     label shown in the UI (e.g. "Meeting: Standup"); category is 'private' or
-    'business' (meeting action points default to 'business')."""
+    'business' (meeting action points default to 'business'); remind_at is an
+    optional ISO time to fire a desktop + Telegram reminder."""
     text = " ".join((text or "").split())
     if not text:
         return None
@@ -61,10 +75,48 @@ def add_task(text: str, pending: bool = False, source: str = "",
     t = {"id": uuid.uuid4().hex[:8], "text": text, "done": False,
          "pending": bool(pending), "source": source or "",
          "category": _norm_category(category),
+         "remind_at": _clean_iso(remind_at), "reminded": False,
          "created_at": _now(), "done_at": None}
     tasks.append(t)
     _save(tasks)
     return t
+
+
+def set_remind_at(task_id: str, remind_at: "str | None") -> "dict | None":
+    """Set/clear a task's reminder time. Clears the 'reminded' flag so the new
+    time will fire (and re-scheduling is the caller's job)."""
+    tasks = _load()
+    for t in tasks:
+        if t["id"] == task_id:
+            t["remind_at"] = _clean_iso(remind_at)
+            t["reminded"] = False
+            _save(tasks)
+            return t
+    return None
+
+
+def mark_reminded(task_id: str) -> None:
+    tasks = _load()
+    changed = False
+    for t in tasks:
+        if t["id"] == task_id and not t.get("reminded"):
+            t["reminded"] = True
+            changed = True
+    if changed:
+        _save(tasks)
+
+
+def get_task(task_id: str) -> "dict | None":
+    for t in _load():
+        if t["id"] == task_id:
+            return t
+    return None
+
+
+def tasks_with_reminders() -> list[dict]:
+    """Open tasks that have a reminder time and haven't fired yet."""
+    return [t for t in _load()
+            if t.get("remind_at") and not t.get("reminded") and not t.get("done")]
 
 
 def set_category(task_id: str, category: str) -> "dict | None":
