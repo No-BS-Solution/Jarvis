@@ -188,17 +188,22 @@ TOOLS: list[dict] = [
     {
         "name": "set_reminder",
         "description": (
-            "Set a delayed reminder. After the specified number of seconds, "
-            "a Telegram notification will be sent to the user. "
-            "Use this when the user says 'remind me in X minutes/hours'."
+            "Set a reminder that fires to the user's desktop (native toast + in-app card) AND Telegram. "
+            "Reminders are PERSISTED and survive an app restart / reboot, so use this for future dates too "
+            "(days or weeks away), not just minutes. Give EITHER delay_seconds (relative) OR at (absolute). "
+            "For 'remind me in X minutes/hours' use delay_seconds. For a specific day/time like 'next Thursday "
+            "at 9am' or 'the day before my presentation', compute the date from the CURRENT DATE & TIME you were "
+            "given and pass it as `at`. To nudge EARLY about an important event, set SEVERAL reminders (e.g. a "
+            "week before, the day before, and the morning of) by calling this once per nudge."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
-                "delay_seconds": {"type": "integer", "description": "Delay in seconds before sending the reminder."},
-                "message": {"type": "string", "description": "The reminder message text the user will receive."},
+                "message": {"type": "string", "description": "The reminder text the user will receive."},
+                "delay_seconds": {"type": "integer", "description": "Relative delay in seconds (e.g. 1800 = 30 min). Omit if using `at`."},
+                "at": {"type": "string", "description": "Absolute local time, ISO 8601 e.g. '2026-09-04T09:00'. Preferred for future dates. Wins over delay_seconds."},
             },
-            "required": ["delay_seconds", "message"],
+            "required": ["message"],
         },
     },
     {
@@ -980,7 +985,11 @@ def _build_system_prompt() -> str:
         f"continue. Ending your turn brings JARVIS back to the front, so the user will see this right away.\n\n"
         f"TELEGRAM & REMINDERS:\n"
         f"  - send_telegram_message: instant message to user\n"
-        f"  - set_reminder: delayed notification ('remind me in X minutes' → delay_seconds)\n"
+        f"  - set_reminder: schedule a reminder (desktop toast + Telegram) — PERSISTS across restarts. "
+        f"'remind me in X minutes' → delay_seconds; a future date/time ('next Thursday 9am', 'day before my "
+        f"presentation') → compute it from the CURRENT DATE & TIME and pass `at` (ISO). For an important event, "
+        f"proactively offer to set EARLY nudges (e.g. a week before, the day before, the morning of) — one "
+        f"set_reminder call per nudge.\n"
         f"  - NEVER use send_telegram_message for reminders — that sends IMMEDIATELY.\n\n"
         f"SCREEN & VISION:\n"
         f"You can SEE the user's screen. NEVER say you can't see it.\n"
@@ -1413,7 +1422,12 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
 
         elif name == "set_reminder":
             from tools.scheduler import set_reminder
-            return await set_reminder(delay_seconds=int(input_data["delay_seconds"]), message=input_data["message"])
+            ds = input_data.get("delay_seconds")
+            return await set_reminder(
+                message=input_data["message"],
+                delay_seconds=int(ds) if ds is not None else None,
+                at=input_data.get("at"),
+            )
 
         elif name == "control_app":
             from tools.app_control import control_app
@@ -1565,9 +1579,18 @@ class ClaudeBrain:
                         model, turn_tokens["in"], turn_tokens["out"],
                         turn_tokens["cache_read"], turn_tokens["cache_write"])}
 
+        # Live date/time so JARVIS can resolve anything time-relative ("today",
+        # "tomorrow", "next Thursday", deadlines, when to schedule a reminder).
+        # It goes in the VOLATILE block (after the cache breakpoint) so the
+        # per-minute change never busts the cached system-prompt prefix.
+        from datetime import datetime as _dt_now
+        _now_local = _dt_now.now().astimezone()
+        volatile = (f"CURRENT DATE & TIME: {_now_local:%A, %d %B %Y, %H:%M} "
+                    f"({_now_local.tzname()}). Treat this as 'now' for everything time-relative — "
+                    f"today/tomorrow, weekdays like 'next Thursday', deadlines, and when to fire reminders.")
+
         # Per-query lessons (playbook) + relevant memory. These VARY per query, so
         # they go AFTER the cache breakpoint below and never bust the cached prefix.
-        volatile = ""
         try:
             if last_user:
                 from playbook import relevant_block

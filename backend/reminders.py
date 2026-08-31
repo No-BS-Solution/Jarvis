@@ -34,6 +34,66 @@ def setup(scheduler, deliver, emit) -> None:
     global _scheduler, _deliver, _emit
     _scheduler, _deliver, _emit = scheduler, deliver, emit
     _register_checkin()
+    _reload_persisted_reminders()
+
+
+# ── persistent one-off reminders (survive restart) ───────────────────────
+
+def schedule_reminder(message: str, fire_at: datetime) -> dict:
+    """Persist a one-off reminder and register it on the scheduler. Overdue ones
+    fire almost immediately (e.g. scheduled while JARVIS was closed)."""
+    import reminders_store
+    item = reminders_store.add(message, fire_at)
+    _register_one(item)
+    return item
+
+
+def _register_one(item: dict) -> None:
+    """Add/replace the scheduler job for a stored reminder (id-stable)."""
+    if _scheduler is None:
+        return
+    try:
+        run_date = datetime.fromisoformat(item["fire_at"])
+    except Exception:
+        return
+    now = datetime.now()
+    # If it's already due (missed while the app was off), fire in a few seconds
+    # with a note so the user still gets it.
+    if run_date <= now:
+        run_date = now + timedelta(seconds=5)
+        late = True
+    else:
+        late = False
+    _scheduler.add_job(
+        _fire_persisted, "date", run_date=run_date,
+        args=[item["id"], item["message"], late],
+        id=f"rem-{item['id']}", replace_existing=True, misfire_grace_time=3600,
+    )
+
+
+def _reload_persisted_reminders() -> None:
+    """On startup, re-register every un-fired reminder so nothing is lost across
+    restarts; overdue ones fire shortly after boot."""
+    try:
+        import reminders_store
+        reminders_store.purge_fired()
+        pend = reminders_store.pending()
+        for item in pend:
+            _register_one(item)
+        if pend:
+            log.info(f"⏰ Re-registered {len(pend)} persisted reminder(s)")
+    except Exception as e:
+        log.warning(f"Could not reload persisted reminders: {e}")
+
+
+async def _fire_persisted(reminder_id: str, message: str, late: bool = False) -> None:
+    try:
+        import reminders_store
+        reminders_store.mark_fired(reminder_id)
+    except Exception:
+        pass
+    prefix = "⏰ Reminder" + (" (was due earlier)" if late else "")
+    await _fire_reminder(f"{prefix}: {message}")
 
 
 # ── meeting reminders ────────────────────────────────────────────────────
