@@ -441,6 +441,13 @@ async def api_set_preferences(request: Request):
     updated = set_preferences(updates)
     # Rebuild the system prompt so the AI picks up the new defaults
     brain.system_prompt = brain._build_system_prompt()
+    # If the private-to-do Telegram cadence changed, re-arm that recurring job now.
+    if "private_todo_telegram_hours" in updates:
+        try:
+            import reminders as _reminders
+            _reminders.reschedule_private_todo_push()
+        except Exception as e:
+            log.warning(f"Could not reschedule private-to-do push: {e}")
     return {"preferences": updated, "ts": _now()}
 
 

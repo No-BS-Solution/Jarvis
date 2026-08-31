@@ -90,7 +90,8 @@ export const api = {
 
   // Tasks (todo list)
   listTasks: () => req('/api/tasks'),
-  addTask: (text) => req('/api/tasks', { method: 'POST', body: JSON.stringify({ text }) }),
+  addTask: (text, category = 'private') => req('/api/tasks', { method: 'POST', body: JSON.stringify({ text, category }) }),
+  setTaskCategory: (id, category) => req(`/api/tasks/${id}/category`, { method: 'POST', body: JSON.stringify({ category }) }),
   suggestTasks: () => req('/api/tasks/suggest', { method: 'POST' }),
   acceptTask: (id) => req(`/api/tasks/${id}/accept`, { method: 'POST' }),
   completeTask: (id) => req(`/api/tasks/${id}/complete`, { method: 'POST' }),

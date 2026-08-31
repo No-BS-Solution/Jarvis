@@ -17,6 +17,11 @@ router = APIRouter(tags=["tasks"])
 
 class AddBody(BaseModel):
     text: str
+    category: str = "private"
+
+
+class CategoryBody(BaseModel):
+    category: str
 
 
 @router.get("/tasks")
@@ -33,9 +38,18 @@ async def suggest():
 
 @router.post("/tasks")
 async def add(body: AddBody):
-    t = tasks_store.add_task(body.text)
+    t = tasks_store.add_task(body.text, category=body.category)
     if not t:
         raise HTTPException(400, "Empty task")
+    return t
+
+
+@router.post("/tasks/{task_id}/category")
+async def set_category(task_id: str, body: CategoryBody):
+    """Move a task between the private and business lists."""
+    t = tasks_store.set_category(task_id, body.category)
+    if not t:
+        raise HTTPException(404, "No such task")
     return t
 
 

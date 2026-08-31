@@ -207,6 +207,28 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "list_reminders",
+        "description": "List the user's upcoming (not-yet-fired) reminders. Use when they ask 'what reminders do I have?'.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "cancel_reminder",
+        "description": (
+            "Cancel a reminder by its id or by matching words from its message. Use when the user says "
+            "'cancel the presentation reminder' / 'remove that reminder'. If unsure which, call list_reminders first."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"which": {"type": "string", "description": "Reminder id, or words from its message to match."}},
+            "required": ["which"],
+        },
+    },
+    {
+        "name": "send_private_todo",
+        "description": "Send the user's PRIVATE to-do list to Telegram right now (the same list that's auto-sent every N hours per Settings).",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "control_app",
         "description": (
             "Control desktop applications on macOS. Actions: open, close/quit, focus, minimize, maximize, "
@@ -1428,6 +1450,19 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
                 delay_seconds=int(ds) if ds is not None else None,
                 at=input_data.get("at"),
             )
+
+        elif name == "list_reminders":
+            from reminders import list_reminders_text
+            return list_reminders_text()
+
+        elif name == "cancel_reminder":
+            from reminders import cancel_reminder
+            return cancel_reminder(input_data.get("which", ""))
+
+        elif name == "send_private_todo":
+            from reminders import send_private_todo_now
+            await send_private_todo_now()
+            return "Sent your private to-do list to Telegram."
 
         elif name == "control_app":
             from tools.app_control import control_app

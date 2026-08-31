@@ -36,10 +36,20 @@ def _save(tasks: list[dict]) -> None:
     os.replace(tmp, _FILE)
 
 
-def add_task(text: str, pending: bool = False, source: str = "") -> "dict | None":
+_CATEGORIES = ("private", "business")
+
+
+def _norm_category(category: str) -> str:
+    c = (category or "").strip().lower()
+    return c if c in _CATEGORIES else "private"
+
+
+def add_task(text: str, pending: bool = False, source: str = "",
+             category: str = "private") -> "dict | None":
     """Add a task. pending=True marks it a PROPOSAL (e.g. a meeting action point)
     the user must Save before it becomes a real to-do; source is a short origin
-    label shown in the UI (e.g. "Meeting: Standup")."""
+    label shown in the UI (e.g. "Meeting: Standup"); category is 'private' or
+    'business' (meeting action points default to 'business')."""
     text = " ".join((text or "").split())
     if not text:
         return None
@@ -50,19 +60,34 @@ def add_task(text: str, pending: bool = False, source: str = "") -> "dict | None
             return t
     t = {"id": uuid.uuid4().hex[:8], "text": text, "done": False,
          "pending": bool(pending), "source": source or "",
+         "category": _norm_category(category),
          "created_at": _now(), "done_at": None}
     tasks.append(t)
     _save(tasks)
     return t
 
 
-def list_tasks(open_only: bool = True) -> list[dict]:
+def set_category(task_id: str, category: str) -> "dict | None":
+    tasks = _load()
+    for t in tasks:
+        if t["id"] == task_id:
+            t["category"] = _norm_category(category)
+            _save(tasks)
+            return t
+    return None
+
+
+def list_tasks(open_only: bool = True, category: str | None = None) -> list[dict]:
     """open_only=True → committed, not-done tasks (EXCLUDES pending proposals, so
     the afternoon check-in and the suggester never treat un-accepted proposals as
-    real to-dos). open_only=False → everything (pending + open + done)."""
+    real to-dos). open_only=False → everything (pending + open + done).
+    category ('private'|'business') filters to that list; None = all."""
     tasks = _load()
     if open_only:
-        return [t for t in tasks if not t.get("done") and not t.get("pending")]
+        tasks = [t for t in tasks if not t.get("done") and not t.get("pending")]
+    if category:
+        cat = _norm_category(category)
+        tasks = [t for t in tasks if _norm_category(t.get("category")) == cat]
     return tasks
 
 
