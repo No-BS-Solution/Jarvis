@@ -39,6 +39,15 @@ async def add(body: AddBody):
     return t
 
 
+@router.post("/tasks/{task_id}/accept")
+async def accept(task_id: str):
+    """Save a pending proposal (e.g. a meeting action point) as a real to-do."""
+    t = tasks_store.accept_task(task_id)
+    if not t:
+        raise HTTPException(404, "No such task")
+    return t
+
+
 @router.post("/tasks/{task_id}/complete")
 async def complete(task_id: str):
     t = tasks_store.complete_task(task_id)

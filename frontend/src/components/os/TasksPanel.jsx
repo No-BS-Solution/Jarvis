@@ -40,6 +40,7 @@ export default function TasksPanel() {
   const complete = async (id) => { try { await api.completeTask(id); } catch { /* noop */ } refresh(); };
   const reopen = async (id) => { try { await api.reopenTask(id); } catch { /* noop */ } refresh(); };
   const del = async (id) => { try { await api.deleteTask(id); } catch { /* noop */ } refresh(); };
+  const accept = async (id) => { try { await api.acceptTask(id); } catch { /* noop */ } refresh(); };
 
   const suggest = async () => {
     setSuggesting(true);
@@ -55,7 +56,8 @@ export default function TasksPanel() {
   };
   const dismissSuggestion = (s) => setSuggestions((prev) => prev.filter((x) => x.text !== s.text));
 
-  const openTasks = tasks.filter((t) => !t.done);
+  const pendingTasks = tasks.filter((t) => t.pending && !t.done);
+  const openTasks = tasks.filter((t) => !t.done && !t.pending);
   const doneTasks = tasks.filter((t) => t.done);
 
   return (
@@ -79,6 +81,37 @@ export default function TasksPanel() {
               background: text.trim() ? 'var(--os-accent)' : 'rgba(120,120,130,0.25)',
             }}>Add</button>
         </div>
+
+        {/* pending proposals (e.g. action points captured from a meeting) —
+            persisted; the user Saves each to keep it or Deletes to drop it. */}
+        {pendingTasks.length > 0 && (
+          <div style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--os-accent)', margin: '0 2px 8px', textTransform: 'uppercase', letterSpacing: 0.3 }}>
+              Proposed — save or delete
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {pendingTasks.map((t) => (
+                <div key={t.id} style={{
+                  display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px',
+                  background: 'var(--os-accent-soft)', border: '1px solid var(--os-accent)', borderRadius: 12,
+                }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 14, color: 'var(--ink)' }}>{t.text}</div>
+                    {t.source && <div style={{ fontSize: 11, color: 'var(--ink-3)' }}>{t.source}</div>}
+                  </div>
+                  <button onClick={() => accept(t.id)} title="Save to my to-do list"
+                    style={{ height: 30, padding: '0 14px', borderRadius: 8, border: 'none', cursor: 'pointer',
+                      background: 'var(--os-accent)', color: '#fff', fontSize: 12.5, fontWeight: 700, flexShrink: 0 }}>
+                    Save
+                  </button>
+                  <button onClick={() => del(t.id)} title="Delete"
+                    style={{ width: 28, height: 28, borderRadius: 7, cursor: 'pointer', flexShrink: 0,
+                      border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 13, lineHeight: 0 }}>✕</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* suggest from meetings/email/chats */}
         <button onClick={suggest} disabled={suggesting}

@@ -15,6 +15,7 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
   const setFleetAgents = useAppStore((s) => s.setFleetAgents);
   const setMeetingRecordPrompt = useAppStore((s) => s.setMeetingRecordPrompt);
   const bumpTasks = useAppStore((s) => s.bumpTasks);
+  const setTasksOpen = useAppStore((s) => s.setTasksOpen);
   const setToast = useAppStore((s) => s.setToast);
   const wsRef = useRef(null);
   const cbRef = useRef(onRunComplete);
@@ -81,6 +82,18 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
             break;
           case 'tasks_update':
             bumpTasks();
+            // A meeting (or similar) just proposed action points — surface them:
+            // open the To-do panel and bring JARVIS forward so they can be
+            // reviewed (Save / Delete) right away.
+            if (data.open) {
+              setTasksOpen(true);
+              if (data.count) {
+                setToast(`${data.count} action point${data.count > 1 ? 's' : ''} from "${data.title || 'your meeting'}" — review in To-do`);
+              }
+              if (typeof window !== 'undefined' && window.jarvis) {
+                try { window.jarvis.focusWindow?.(); } catch { /* noop */ }
+              }
+            }
             break;
           case 'meeting_record_prompt':
             setMeetingRecordPrompt({ title: data.title || 'Meeting' });
@@ -117,5 +130,5 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
       clearTimeout(reconnect);
       try { wsRef.current?.close(); } catch { /* noop */ }
     };
-  }, [url, updateWorkerStatus, setPendingAmbiguity, setPendingApproval, clearApprovalById, setPendingProposal, setFleetAgents, setMeetingRecordPrompt, bumpTasks, setToast]);
+  }, [url, updateWorkerStatus, setPendingAmbiguity, setPendingApproval, clearApprovalById, setPendingProposal, setFleetAgents, setMeetingRecordPrompt, bumpTasks, setTasksOpen, setToast]);
 }

@@ -36,16 +36,20 @@ def _save(tasks: list[dict]) -> None:
     os.replace(tmp, _FILE)
 
 
-def add_task(text: str) -> "dict | None":
+def add_task(text: str, pending: bool = False, source: str = "") -> "dict | None":
+    """Add a task. pending=True marks it a PROPOSAL (e.g. a meeting action point)
+    the user must Save before it becomes a real to-do; source is a short origin
+    label shown in the UI (e.g. "Meeting: Standup")."""
     text = " ".join((text or "").split())
     if not text:
         return None
     tasks = _load()
-    # de-dupe against an existing open task with the same text
+    # de-dupe against an existing open OR pending task with the same text
     for t in tasks:
         if not t.get("done") and t.get("text", "").lower() == text.lower():
             return t
     t = {"id": uuid.uuid4().hex[:8], "text": text, "done": False,
+         "pending": bool(pending), "source": source or "",
          "created_at": _now(), "done_at": None}
     tasks.append(t)
     _save(tasks)
@@ -53,8 +57,24 @@ def add_task(text: str) -> "dict | None":
 
 
 def list_tasks(open_only: bool = True) -> list[dict]:
+    """open_only=True → committed, not-done tasks (EXCLUDES pending proposals, so
+    the afternoon check-in and the suggester never treat un-accepted proposals as
+    real to-dos). open_only=False → everything (pending + open + done)."""
     tasks = _load()
-    return [t for t in tasks if (not t.get("done")) or (not open_only)]
+    if open_only:
+        return [t for t in tasks if not t.get("done") and not t.get("pending")]
+    return tasks
+
+
+def accept_task(task_id: str) -> "dict | None":
+    """Promote a pending proposal into a real open task."""
+    tasks = _load()
+    for t in tasks:
+        if t["id"] == task_id:
+            t["pending"] = False
+            _save(tasks)
+            return t
+    return None
 
 
 def complete_task(id_or_text: str) -> "dict | None":
