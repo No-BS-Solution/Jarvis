@@ -14,6 +14,7 @@ export default function TasksPanel() {
   const setOpen = useAppStore((s) => s.setTasksOpen);
   const tasksVersion = useAppStore((s) => s.tasksVersion);
   const [tasks, setTasks] = useState([]);
+  const [reminders, setReminders] = useState([]); // standalone reminders (not tied to a task)
   const [text, setText] = useState('');
   const [category, setCategory] = useState('private'); // which list a new task goes to
   const [loading, setLoading] = useState(false);
@@ -26,7 +27,10 @@ export default function TasksPanel() {
       .then((r) => setTasks(r.tasks || []))
       .catch(() => {})
       .finally(() => setLoading(false));
+    api.listReminders().then((r) => setReminders(r.reminders || [])).catch(() => {});
   };
+  const rescheduleReminder = async (id, at) => { try { await api.rescheduleReminder(id, at); } catch { /* noop */ } refresh(); };
+  const deleteReminder = async (id) => { try { await api.deleteReminder(id); } catch { /* noop */ } refresh(); };
 
   // Refresh when opened and whenever the backend signals a change.
   useEffect(() => { if (open) refresh(); }, [open, tasksVersion]);
@@ -222,6 +226,30 @@ export default function TasksPanel() {
             <Section label="💼 Business" items={businessOpen} />
             <Section label="🔒 Private" items={privateOpen} />
           </>
+        )}
+
+        {/* standalone reminders (created via chat, not tied to a task) */}
+        {reminders.length > 0 && (
+          <div style={{ marginTop: 6, marginBottom: 14 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-3)', margin: '0 2px 8px', textTransform: 'uppercase', letterSpacing: 0.3 }}>
+              ⏰ Reminders ({reminders.length})
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {reminders.map((r) => (
+                <div key={r.id} style={{
+                  display: 'flex', alignItems: 'center', gap: 10, padding: '11px 14px',
+                  background: 'var(--glass-strong)', border: '1px solid var(--glass-border)', borderRadius: 12,
+                }}>
+                  <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: 'var(--ink)' }}>{r.message}</span>
+                  <RemindControl task={{ id: r.id, remind_at: r.fire_at }}
+                    onSet={(id, at) => (at ? rescheduleReminder(id, at) : deleteReminder(id))} />
+                  <button onClick={() => deleteReminder(r.id)} title="Delete reminder"
+                    style={{ width: 26, height: 26, borderRadius: 7, cursor: 'pointer', flexShrink: 0,
+                      border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 13, lineHeight: 0 }}>✕</button>
+                </div>
+              ))}
+            </div>
+          </div>
         )}
 
         {/* done */}

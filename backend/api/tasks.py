@@ -57,6 +57,40 @@ async def set_category(task_id: str, body: CategoryBody):
     return t
 
 
+@router.get("/reminders")
+async def list_standalone_reminders():
+    """Upcoming standalone reminders (not tied to a task) for the To-do panel."""
+    from reminders import list_reminders_data
+    return {"reminders": list_reminders_data()}
+
+
+@router.post("/reminders/{reminder_id}/reschedule")
+async def reschedule_reminder(reminder_id: str, body: RemindBody):
+    """Change a standalone reminder's time (body.at, ISO)."""
+    from datetime import datetime
+    from reminders import update_reminder
+    if not body.at:
+        raise HTTPException(400, "Missing time")
+    try:
+        dt = datetime.fromisoformat(str(body.at).replace("Z", "").strip())
+        if dt.tzinfo is not None:
+            dt = dt.replace(tzinfo=None)
+    except Exception:
+        raise HTTPException(400, "Bad datetime")
+    item = update_reminder(reminder_id, dt)
+    if not item:
+        raise HTTPException(404, "No such reminder")
+    return item
+
+
+@router.delete("/reminders/{reminder_id}")
+async def delete_standalone_reminder(reminder_id: str):
+    from reminders import remove_reminder
+    if not remove_reminder(reminder_id):
+        raise HTTPException(404, "No such reminder")
+    return {"ok": True}
+
+
 @router.post("/tasks/{task_id}/accept")
 async def accept(task_id: str):
     """Save a pending proposal (e.g. a meeting action point) as a real to-do."""

@@ -192,7 +192,50 @@ def schedule_reminder(message: str, fire_at: datetime) -> dict:
     import reminders_store
     item = reminders_store.add(message, fire_at)
     _register_one(item)
+    _notify_ui_change()
     return item
+
+
+def _notify_ui_change() -> None:
+    """Best-effort nudge so the To-do panel refreshes its Reminders section."""
+    if not _emit:
+        return
+    try:
+        import asyncio
+        asyncio.get_running_loop().create_task(_emit({"type": "tasks_update"}))
+    except Exception:
+        pass
+
+
+def list_reminders_data() -> list[dict]:
+    """Upcoming reminders as data for the API/UI: [{id, message, fire_at}]."""
+    import reminders_store
+    return [{"id": it["id"], "message": it["message"], "fire_at": it["fire_at"]}
+            for it in reminders_store.upcoming()]
+
+
+def update_reminder(reminder_id: str, new_at: datetime) -> "dict | None":
+    """Change a reminder's time and re-register its job."""
+    import reminders_store
+    item = reminders_store.set_fire_at(reminder_id, new_at)
+    if item:
+        _register_one(item)
+        _notify_ui_change()
+    return item
+
+
+def remove_reminder(reminder_id: str) -> bool:
+    """Delete a reminder and unschedule its job."""
+    import reminders_store
+    ok = reminders_store.delete(reminder_id)
+    if _scheduler is not None:
+        try:
+            _scheduler.remove_job(f"rem-{reminder_id}")
+        except Exception:
+            pass
+    if ok:
+        _notify_ui_change()
+    return ok
 
 
 def _register_one(item: dict) -> None:
