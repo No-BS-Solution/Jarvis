@@ -7,6 +7,7 @@
 
 const { app, BrowserWindow, globalShortcut, ipcMain, Notification, Menu, Tray, clipboard, screen } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const { spawn } = require('child_process');
 
 // A frameless window with no application menu loses the default clipboard
@@ -147,12 +148,43 @@ const MINI_W = 360;
 const MINI_MARGIN = 16;
 
 function miniAnchor(height) {
-  // Pin to the bottom-right of the primary display's work area.
+  // Default: bottom-right of the primary display's work area. If the user has
+  // dragged the bar before, honour their saved spot instead (kept on-screen).
   const wa = screen.getPrimaryDisplay().workArea;
+  const saved = loadMiniPos();
+  if (saved) {
+    const x = Math.max(wa.x, Math.min(saved.x, wa.x + wa.width - MINI_W));
+    const bottom = Math.max(wa.y + height, Math.min(saved.bottom, wa.y + wa.height));
+    return { x, y: bottom - height };
+  }
   return {
     x: wa.x + wa.width - MINI_W - MINI_MARGIN,
     y: wa.y + wa.height - height - MINI_MARGIN,
   };
+}
+
+// Remember where the user parked the floating bar (its left edge + bottom edge,
+// since the capsule sits at the bottom and grows upward) across restarts.
+function miniPosFile() {
+  try { return path.join(app.getPath('userData'), 'mini-pos.json'); } catch (e) { return null; }
+}
+function loadMiniPos() {
+  try {
+    const f = miniPosFile();
+    if (f && fs.existsSync(f)) {
+      const p = JSON.parse(fs.readFileSync(f, 'utf-8'));
+      if (typeof p.x === 'number' && typeof p.bottom === 'number') return p;
+    }
+  } catch (e) { /* noop */ }
+  return null;
+}
+function saveMiniPos() {
+  if (!miniWindow) return;
+  try {
+    const b = miniWindow.getBounds();
+    const f = miniPosFile();
+    if (f) fs.writeFileSync(f, JSON.stringify({ x: b.x, bottom: b.y + b.height }));
+  } catch (e) { /* noop */ }
 }
 
 function loadApp(win, query) {
@@ -180,6 +212,8 @@ function createMiniWindow() {
   miniWindow.setAlwaysOnTop(true, 'floating');
   miniWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
   loadApp(miniWindow, 'mini=1');
+  // Persist the spot whenever the user drags the bar (debounced via 'moved').
+  miniWindow.on('moved', saveMiniPos);
   miniWindow.on('closed', () => { miniWindow = null; });
 }
 
@@ -222,13 +256,19 @@ ipcMain.on('jarvis:close', () => { try { mainWindow?.close(); } catch (e) { /* n
 ipcMain.on('jarvis:paste', (e) => pasteInto(e.sender));
 
 // ── Mini-widget IPC ──
-// The widget grows/shrinks as it shows a popover (todo list) or a card; keep it
-// pinned to the bottom-right corner as its height changes.
+// The widget grows/shrinks as it shows a popover (todo list) or a card. Keep its
+// CURRENT position (the user can drag the capsule anywhere) and only change the
+// height — anchored to the BOTTOM edge so the capsule stays put and the reply
+// bubble grows upward. This is what lets the bar be moved out of the way without
+// snapping back to the bottom-right corner on every resize.
 ipcMain.on('mini:resize', (_e, height) => {
   if (!miniWindow) return;
   const h = Math.max(64, Math.min(560, Math.round(height) || 64));
-  const pos = miniAnchor(h);
-  try { miniWindow.setBounds({ x: pos.x, y: pos.y, width: MINI_W, height: h }); } catch (e) { /* noop */ }
+  try {
+    const b = miniWindow.getBounds();
+    const bottom = b.y + b.height;           // keep the bottom edge fixed
+    miniWindow.setBounds({ x: b.x, y: bottom - h, width: MINI_W, height: h });
+  } catch (e) { /* noop */ }
 });
 ipcMain.on('mini:hide', () => { try { miniWindow?.hide(); } catch (e) { /* noop */ } });
 ipcMain.on('mini:toggle', () => toggleMini());
