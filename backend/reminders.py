@@ -35,7 +35,61 @@ def setup(scheduler, deliver, emit) -> None:
     _scheduler, _deliver, _emit = scheduler, deliver, emit
     _register_checkin()
     _reload_persisted_reminders()
+    _reload_task_reminders()
     reschedule_private_todo_push()
+
+
+# ── task reminders (a task with a time — shown & edited in the To-do panel) ─
+
+def schedule_task_reminder(task: dict) -> None:
+    """(Re)register the reminder job for a task that has a remind_at. Clearing
+    remind_at (None) removes any existing job."""
+    if _scheduler is None or not task:
+        return
+    tid = task.get("id")
+    job_id = f"task-remind-{tid}"
+    try:
+        _scheduler.remove_job(job_id)
+    except Exception:
+        pass
+    remind_at = task.get("remind_at")
+    if not remind_at or task.get("done"):
+        return
+    try:
+        run_date = datetime.fromisoformat(remind_at)
+    except Exception:
+        return
+    now = datetime.now()
+    late = run_date <= now
+    if late:
+        run_date = now + timedelta(seconds=5)
+    _scheduler.add_job(
+        _fire_task_reminder, "date", run_date=run_date,
+        args=[tid, task.get("text", "task"), late],
+        id=job_id, replace_existing=True, misfire_grace_time=3600,
+    )
+
+
+def _reload_task_reminders() -> None:
+    try:
+        for t in tasks_store.tasks_with_reminders():
+            schedule_task_reminder(t)
+    except Exception as e:
+        log.warning(f"Could not reload task reminders: {e}")
+
+
+async def _fire_task_reminder(task_id: str, text: str, late: bool = False) -> None:
+    try:
+        tasks_store.mark_reminded(task_id)
+    except Exception:
+        pass
+    prefix = "⏰ Task reminder" + (" (was due earlier)" if late else "")
+    await _fire_reminder(f"{prefix}: {text}")
+    if _emit:  # refresh the To-do panel (the reminder chip clears once fired)
+        try:
+            await _emit({"type": "tasks_update"})
+        except Exception:
+            pass
 
 
 # ── private to-do → Telegram, every N hours (configurable in Settings) ────

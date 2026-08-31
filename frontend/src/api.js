@@ -92,6 +92,7 @@ export const api = {
   listTasks: () => req('/api/tasks'),
   addTask: (text, category = 'private') => req('/api/tasks', { method: 'POST', body: JSON.stringify({ text, category }) }),
   setTaskCategory: (id, category) => req(`/api/tasks/${id}/category`, { method: 'POST', body: JSON.stringify({ category }) }),
+  setTaskRemind: (id, at) => req(`/api/tasks/${id}/remind`, { method: 'POST', body: JSON.stringify({ at }) }),
   suggestTasks: () => req('/api/tasks/suggest', { method: 'POST' }),
   acceptTask: (id) => req(`/api/tasks/${id}/accept`, { method: 'POST' }),
   completeTask: (id) => req(`/api/tasks/${id}/complete`, { method: 'POST' }),

@@ -24,6 +24,10 @@ class CategoryBody(BaseModel):
     category: str
 
 
+class RemindBody(BaseModel):
+    at: str | None = None  # ISO local datetime, or null to clear
+
+
 @router.get("/tasks")
 async def list_all():
     return {"tasks": tasks_store.list_tasks(open_only=False)}
@@ -59,6 +63,20 @@ async def accept(task_id: str):
     t = tasks_store.accept_task(task_id)
     if not t:
         raise HTTPException(404, "No such task")
+    return t
+
+
+@router.post("/tasks/{task_id}/remind")
+async def set_remind(task_id: str, body: RemindBody):
+    """Set, change, or clear (at=null) a task's reminder time, and (re)schedule it."""
+    t = tasks_store.set_remind_at(task_id, body.at)
+    if not t:
+        raise HTTPException(404, "No such task")
+    try:
+        from reminders import schedule_task_reminder
+        schedule_task_reminder(t)
+    except Exception:
+        pass
     return t
 
 

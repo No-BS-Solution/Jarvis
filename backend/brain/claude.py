@@ -663,9 +663,20 @@ TOOLS: list[dict] = [
         "description": (
             "Add something to the user's todo list. Call this whenever they mention a task they need to do "
             "('remind me to…', 'I need to…', 'don't let me forget…') or to save a meeting action item. The afternoon "
-            "check-in asks the user about open tasks."
+            "check-in asks the user about open tasks.\n"
+            "A task can carry a REMINDER TIME (remind_at) — set it when the user says 'remind me to X at/on <time>'. "
+            "The task then shows its time in the To-do list and fires a desktop + Telegram alert then. Use this "
+            "(NOT set_reminder) whenever the reminder is about DOING something. category is 'private' or 'business'."
         ),
-        "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "category": {"type": "string", "enum": ["private", "business"], "description": "Which list. Default private; work items → business."},
+                "remind_at": {"type": "string", "description": "Optional reminder time, ISO 8601 local e.g. '2026-09-04T09:00'. Compute from CURRENT DATE & TIME."},
+            },
+            "required": ["text"],
+        },
     },
     {
         "name": "list_tasks",
@@ -1363,11 +1374,24 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
 
         elif name == "add_task":
             import tasks_store
-            t = tasks_store.add_task(input_data.get("text", ""))
+            t = tasks_store.add_task(
+                input_data.get("text", ""),
+                category=input_data.get("category", "private"),
+                remind_at=input_data.get("remind_at"),
+            )
+            note = ""
+            if t and t.get("remind_at"):
+                try:
+                    from reminders import schedule_task_reminder
+                    schedule_task_reminder(t)
+                    from datetime import datetime as _d
+                    note = f" — I'll remind you {_d.fromisoformat(t['remind_at']).strftime('%a %d %b %H:%M')}"
+                except Exception:
+                    pass
             if t:
                 try: await bus.emit({"type": "tasks_update"})
                 except Exception: pass
-            return f"Added to your todo list: {t['text']}" if t else "Nothing to add."
+            return f"Added to your todo list: {t['text']}{note}" if t else "Nothing to add."
 
         elif name == "list_tasks":
             import tasks_store

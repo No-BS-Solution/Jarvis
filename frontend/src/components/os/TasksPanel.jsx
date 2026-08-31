@@ -43,6 +43,7 @@ export default function TasksPanel() {
   const del = async (id) => { try { await api.deleteTask(id); } catch { /* noop */ } refresh(); };
   const accept = async (id) => { try { await api.acceptTask(id); } catch { /* noop */ } refresh(); };
   const move = async (id, cat) => { try { await api.setTaskCategory(id, cat); } catch { /* noop */ } refresh(); };
+  const remind = async (id, at) => { try { await api.setTaskRemind(id, at); } catch { /* noop */ } refresh(); };
 
   const suggest = async () => {
     setSuggesting(true);
@@ -77,6 +78,8 @@ export default function TasksPanel() {
           border: '2px solid var(--os-accent)', background: 'transparent',
         }} />
       <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: 'var(--ink)' }}>{t.text}</span>
+      {/* reminder time — set / edit / clear right here */}
+      <RemindControl task={t} onSet={remind} />
       {/* move between lists */}
       <button onClick={() => move(t.id, catOf(t) === 'business' ? 'private' : 'business')}
         title={catOf(t) === 'business' ? 'Move to Private' : 'Move to Business'}
@@ -244,6 +247,52 @@ export default function TasksPanel() {
         )}
       </div>
     </SlideOver>
+  );
+}
+
+/** Inline reminder time for a task: shows the time as a chip, click to edit with
+ *  a native datetime picker, Save/Clear. Fires a desktop + Telegram alert then. */
+function RemindControl({ task, onSet }) {
+  const [editing, setEditing] = useState(false);
+  const [val, setVal] = useState('');
+  useEffect(() => { setVal(task.remind_at ? task.remind_at.slice(0, 16) : ''); }, [task.remind_at]);
+
+  const fmt = (iso) => {
+    try {
+      return new Date(iso).toLocaleString([], { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+    } catch { return iso; }
+  };
+
+  if (!editing) {
+    return task.remind_at ? (
+      <button onClick={() => setEditing(true)} title="Edit reminder"
+        style={{ height: 26, padding: '0 9px', borderRadius: 7, cursor: 'pointer', flexShrink: 0,
+          border: '1px solid var(--os-accent)', background: 'var(--os-accent-soft)', color: 'var(--os-accent)', fontSize: 11, fontWeight: 700 }}>
+        ⏰ {fmt(task.remind_at)}
+      </button>
+    ) : (
+      <button onClick={() => setEditing(true)} title="Add a reminder time"
+        style={{ width: 26, height: 26, borderRadius: 7, cursor: 'pointer', flexShrink: 0, lineHeight: 0,
+          border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 13 }}>⏰</button>
+    );
+  }
+  return (
+    <span style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+      <input type="datetime-local" value={val} onChange={(e) => setVal(e.target.value)}
+        style={{ height: 28, borderRadius: 7, border: '1px solid var(--glass-border)', background: 'rgba(255,255,255,0.9)',
+          color: 'var(--ink)', fontSize: 12, padding: '0 6px' }} />
+      <button onClick={() => { onSet(task.id, val || null); setEditing(false); }} title="Save reminder"
+        style={{ height: 28, padding: '0 10px', borderRadius: 7, border: 'none', cursor: 'pointer',
+          background: 'var(--os-accent)', color: '#fff', fontSize: 12, fontWeight: 700 }}>Save</button>
+      {task.remind_at && (
+        <button onClick={() => { onSet(task.id, null); setEditing(false); }} title="Remove reminder"
+          style={{ height: 28, padding: '0 8px', borderRadius: 7, cursor: 'pointer',
+            border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 12 }}>Clear</button>
+      )}
+      <button onClick={() => setEditing(false)} title="Cancel"
+        style={{ width: 26, height: 28, borderRadius: 7, cursor: 'pointer',
+          border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 12, lineHeight: 0 }}>✕</button>
+    </span>
   );
 }
 
