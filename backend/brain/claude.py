@@ -856,6 +856,9 @@ def _build_system_prompt() -> str:
         f"ui_inspect (lists the real controls, token-free) → ui_click / ui_type BY NAME. get_screen_state / "
         f"take_screenshot are a LAST RESORT and are strictly capped — if you spend them on things ui_inspect could "
         f"do, you WILL run out before finishing (that is what has been failing this routine).\n"
+        f"  🚫 IGNORE JARVIS'S OWN WINDOWS: never click, close, minimize, or switch to the JARVIS app window or the "
+        f"floating 'Ask JARVIS' bar — they get out of your way automatically the moment you start driving another app. "
+        f"Do NOT waste a single action closing a JARVIS window or dialog; just work in Teams / the browser / HRM.\n"
         f"  1. TEAMS — CALENDAR (current account): reuse Teams if open (list_windows → ui_focus('Teams')), else open "
         f"it. Go to Calendar. ui_inspect the calendar toolbar and ui_click the 'Day' view control — NOT 'Week' or "
         f"'Work week'. Day view shows a single column so you cannot read the wrong day. Click 'Today', confirm the "
@@ -864,16 +867,19 @@ def _build_system_prompt() -> str:
         f"  2. TEAMS — UNREAD MESSAGES (current account): also check Teams messages. ui_click 'Chat' (and 'Activity'), "
         f"ui_inspect the list, and note any UNREAD conversations (who + a one-line gist). Unread Teams messages are "
         f"part of 'what do I have today'.\n"
-        f"  3. TEAMS — OTHER ACCOUNT(S): Teams is signed into MORE THAN ONE account/org. ui_inspect to find the "
-        f"PROFILE PICTURE at the TOP-RIGHT, ui_click it, pick the OTHER account/org, wait for the reload, then REPEAT "
-        f"steps 1–2 (Day-view calendar + unread chats) for that account. Repeat for EVERY account — do not stop after "
-        f"the first.\n"
-        f"  4. EMAIL — IMAP FIRST: check email via read_emails (headless IMAP, all mailboxes at once). NEVER open a "
-        f"Gmail browser tab and NEVER take screenshots to read email. If read_emails returns EMAIL_NEEDS_PASSWORD or "
-        f"EMAIL_NOT_CONNECTED for an account, tell the user that account isn't set up for headless reading (add an App "
-        f"Password in Settings → Email accounts). ONLY for such an account you MAY read the already-open Outlook "
-        f"DESKTOP app as a fallback — but by UI AUTOMATION ONLY (ui_focus('Outlook') → ui_inspect → read the unread "
-        f"list, token-free); do NOT screenshot it and do NOT sign in. Never present old email as today's.\n"
+        f"  3. TEAMS — OTHER ACCOUNT(S): Teams is signed into MORE THAN ONE account/org. Do NOT ask the user whether "
+        f"another account exists — find out yourself: ui_click the PROFILE PICTURE at the TOP-RIGHT to open the "
+        f"account menu and READ it. For EACH other org/account listed, ui_click it, wait for the reload, then REPEAT "
+        f"steps 1–2 (Day-view calendar + unread chats). If the menu lists only one account, note that and move on. Do "
+        f"not stop after the first account.\n"
+        f"  4. EMAIL — IMAP ONLY: check email via read_emails (headless IMAP, ALL mailboxes at once). Once read_emails "
+        f"returns mail, EMAIL IS DONE — do NOT open a browser, Gmail, or any app to 'double-check', and NEVER open the "
+        f"same account/tab twice. NEVER open a Gmail browser tab and NEVER screenshot to read email. If read_emails "
+        f"returns EMAIL_NEEDS_PASSWORD or EMAIL_NOT_CONNECTED for an account, tell the user that account isn't set up "
+        f"for headless reading (add an App Password in Settings → Email accounts). ONLY for such an unconfigured "
+        f"account you MAY read the already-open Outlook DESKTOP app as a fallback — by UI AUTOMATION ONLY "
+        f"(ui_focus('Outlook') → ui_inspect → read the unread list, token-free); do NOT screenshot it and do NOT sign "
+        f"in. Never present old email as today's.\n"
         f"  5. REMINDERS: once you have today's meetings with their start times, call schedule_meeting_reminders "
         f"with them so the user gets a 5-min-before heads-up and a 'record this?' prompt at each meeting's start.\n"
         f"  6. SUMMARY: give ONE combined summary GROUPED BY SOURCE — 'Teams — <account A>' (today's meetings + unread "
@@ -1518,7 +1524,10 @@ class ClaudeBrain:
         _browser_step_callback = on_browser_step
 
         claude_messages = _convert_messages(messages)
-        max_iterations = 40  # GUI tasks need many screenshot→click→type cycles
+        # GUI tasks need many ui_inspect→ui_click→verify cycles; multi-app
+        # routines (start-my-day: 2 Teams accounts + calendar + chats + email +
+        # HRM) legitimately run long. Env-overridable.
+        max_iterations = int(os.getenv("JARVIS_MAX_ITERATIONS", "60"))
         full_text = ""
 
         # ── Cost controls ──
