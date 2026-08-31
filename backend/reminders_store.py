@@ -59,6 +59,25 @@ def add(message: str, fire_at: datetime) -> dict:
     return item
 
 
+def set_fire_at(reminder_id: str, fire_at: datetime) -> "dict | None":
+    """Change a reminder's time and mark it un-fired so it fires at the new time."""
+    items = _load()
+    for it in items:
+        if it["id"] == reminder_id:
+            it["fire_at"] = fire_at.replace(microsecond=0).isoformat()
+            it["fired"] = False
+            _save(items)
+            return it
+    return None
+
+
+def get(reminder_id: str) -> "dict | None":
+    for it in _load():
+        if it["id"] == reminder_id:
+            return it
+    return None
+
+
 def mark_fired(reminder_id: str) -> None:
     items = _load()
     changed = False
