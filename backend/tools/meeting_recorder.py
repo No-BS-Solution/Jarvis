@@ -207,6 +207,24 @@ async def transcribe_and_store(audio: np.ndarray | None) -> dict:
     except Exception as e:
         log.error(f"Could not write meeting note: {e}")
 
+    # Push the action points straight to the To-do screen as PENDING proposals the
+    # user can Save or Delete — no manual "suggest" step. Then tell the UI to open
+    # the Tasks panel so they're reviewed right away.
+    try:
+        import tasks_store
+        n = 0
+        for item in info["action_items"]:
+            text = str(item).strip()
+            if text and tasks_store.add_task(text, pending=True, source=f"Meeting: {info['title']}"):
+                n += 1
+        result["proposed_tasks"] = n
+        if n:
+            from events import bus
+            await bus.emit({"type": "tasks_update", "open": True,
+                            "reason": "meeting", "count": n, "title": info["title"]})
+    except Exception as e:
+        log.error(f"Could not propose meeting tasks: {e}")
+
     log.info(f"📝 Meeting stored: {result['title']} ({len(transcript)} transcript chars)")
     return result
 

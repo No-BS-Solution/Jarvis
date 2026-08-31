@@ -96,7 +96,9 @@ def _gather_signals(max_meetings: int = 5):
     except Exception:
         pass
 
-    open_texts = [t["text"] for t in tasks_store.list_tasks(open_only=True)]
+    # Dedupe target = everything not done (open tasks AND pending proposals), so
+    # we never re-suggest an action point already sitting in "Proposed".
+    open_texts = [t["text"] for t in tasks_store.list_tasks(open_only=False) if not t.get("done")]
     return meeting_lines, chat_titles, open_texts
 
 

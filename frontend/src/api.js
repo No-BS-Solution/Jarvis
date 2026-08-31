@@ -92,6 +92,7 @@ export const api = {
   listTasks: () => req('/api/tasks'),
   addTask: (text) => req('/api/tasks', { method: 'POST', body: JSON.stringify({ text }) }),
   suggestTasks: () => req('/api/tasks/suggest', { method: 'POST' }),
+  acceptTask: (id) => req(`/api/tasks/${id}/accept`, { method: 'POST' }),
   completeTask: (id) => req(`/api/tasks/${id}/complete`, { method: 'POST' }),
   reopenTask: (id) => req(`/api/tasks/${id}/reopen`, { method: 'POST' }),
   deleteTask: (id) => req(`/api/tasks/${id}`, { method: 'DELETE' }),
