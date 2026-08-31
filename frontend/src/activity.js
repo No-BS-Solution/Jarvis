@@ -13,6 +13,10 @@ export const LEAVES_JARVIS = new Set([
   'open_application', 'browser_agent', 'smart_browser_execute',
   'get_screen_state', 'take_screenshot', 'click', 'type_text',
   'hotkey', 'scroll', 'control_app', 'ui_click', 'ui_type',
+  // UI-automation entry points also mean JARVIS is driving another app — step
+  // aside on these too, so its own window is gone before it starts (the routine
+  // leads with ui_focus/ui_inspect, not a screenshot).
+  'ui_focus', 'ui_inspect',
 ]);
 
 const firstStr = (input, ...keys) => {

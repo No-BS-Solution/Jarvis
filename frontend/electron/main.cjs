@@ -144,6 +144,7 @@ function createWindow() {
 
 // ── Floating mini widget (Flow-style always-on-top quick bar) ──────────────
 let miniWindow = null;
+let miniHiddenForControl = false; // we hid the bar while the agent drove the desktop
 const MINI_W = 360;
 const MINI_MARGIN = 16;
 
@@ -223,6 +224,11 @@ function toggleMini() {
 }
 
 function bringToFront() {
+  // If we hid the floating bar while the agent drove the desktop, bring it back.
+  if (miniHiddenForControl && miniWindow) {
+    try { miniWindow.show(); } catch (e) { /* noop */ }
+    miniHiddenForControl = false;
+  }
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
@@ -237,11 +243,16 @@ function bringToFront() {
 ipcMain.on('jarvis:focus', () => bringToFront());
 
 // Renderer asks JARVIS to step aside while the agent drives the real desktop.
-// Minimizing gets the window out of the way (and off whatever it's controlling)
-// so the user watches the actual app; bringToFront() pops it back when done.
+// Minimizing the main window AND hiding the floating bar gets BOTH of JARVIS's
+// own windows off the screen — so they don't appear in the agent's screenshots
+// and it never wastes actions trying to click/close its own chat. bringToFront()
+// pops them back when the turn finishes. We only auto-restore the bar if WE hid
+// it (not if the user had it hidden already).
 ipcMain.on('jarvis:step-aside', () => {
-  if (!mainWindow) return;
-  try { mainWindow.minimize(); } catch (e) { /* noop */ }
+  try { mainWindow?.minimize(); } catch (e) { /* noop */ }
+  try {
+    if (miniWindow && miniWindow.isVisible()) { miniWindow.hide(); miniHiddenForControl = true; }
+  } catch (e) { /* noop */ }
 });
 
 // Window controls for the frameless window (title bar has none of its own).
