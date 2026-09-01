@@ -110,8 +110,16 @@ class TelegramClient:
         try:
             await self._application.initialize()
             await self._application.start()
-            await self._application.updater.start_polling(drop_pending_updates=True)
-            log.info("💬 Telegram bot started")
+            # In webhook mode (JARVIS_TELEGRAM_WEBHOOK=1) the always-on cloud
+            # Edge Function handles INBOUND messages; the PC must NOT also poll
+            # (Telegram allows one consumer). We still init the app so OUTBOUND
+            # sends (reminders, pushes) work. Otherwise, poll as before.
+            import os as _os
+            if _os.getenv("JARVIS_TELEGRAM_WEBHOOK") == "1":
+                log.info("💬 Telegram bot started (webhook mode — outbound only; cloud handles inbound)")
+            else:
+                await self._application.updater.start_polling(drop_pending_updates=True)
+                log.info("💬 Telegram bot started (polling)")
         except Exception as e:
             log.error(f"❌ Telegram bot failed to start: {e}")
             log.error("   Check your TELEGRAM_BOT_TOKEN in .env")

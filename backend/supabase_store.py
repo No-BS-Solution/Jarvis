@@ -83,6 +83,16 @@ def delete(table: str, row_id: str) -> bool:
     return True
 
 
+def claim(table: str, row_id: str, flag: str) -> bool:
+    """Atomically set `flag`=true ONLY if it is currently false. Returns True if
+    THIS caller flipped it (i.e. won the race). Used so exactly one of the PC or
+    the cloud cron fires a given reminder — no duplicate Telegram messages."""
+    rows = _rest("PATCH", table,
+                 params={"id": f"eq.{row_id}", flag: "eq.false"},
+                 json={flag: True}, prefer="return=representation")
+    return len(rows) > 0
+
+
 # ── convenience wrappers used by the stores ───────────────────────────────
 def all_tasks() -> list[dict]:
     return select("tasks", order="created_at.asc")
