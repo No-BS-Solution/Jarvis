@@ -7,10 +7,36 @@
 // Secrets (supabase secrets set): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are injected automatically.
 
+import * as chrono from "https://esm.sh/chrono-node@2.7.6";
+
 const TG_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN")!;
 const CHAT_ID = Deno.env.get("TELEGRAM_CHAT_ID")!;
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const USER_TZ = Deno.env.get("USER_TZ") || "Europe/Belgrade";
+
+// Parse a natural-language time ("tomorrow 9am", "next Thu 2pm") from `text`.
+// Returns { iso (wall-clock), matchText, index } or null. We reason in the
+// user's timezone by building a ref whose UTC fields equal their local "now",
+// then read the result's UTC fields back as wall-clock (matches how we store).
+function parseWhen(text: string): { iso: string; matchText: string; index: number } | null {
+  const localNow = new Date(new Date().toLocaleString("sv-SE", { timeZone: USER_TZ }).replace(" ", "T") + "Z");
+  const results = chrono.parse(text, localNow, { forwardDate: true });
+  if (!results.length) return null;
+  const r = results[0];
+  const d = r.date();
+  return { iso: d.toISOString().slice(0, 19), matchText: r.text, index: r.index };
+}
+
+function cleanReminderText(raw: string, matchText: string, index: number): string {
+  let msg = (raw.slice(0, index) + raw.slice(index + matchText.length));
+  msg = msg.replace(/^\s*remind(\s+me)?(\s+to)?\s*/i, "")
+           .replace(/\bremind(\s+me)?(\s+to)?\b/i, "")
+           .replace(/\s+to\s*$/i, "")
+           .replace(/\s{2,}/g, " ")
+           .trim();
+  return msg || raw;
+}
 
 const REST = `${SB_URL}/rest/v1`;
 const sbHeaders = (extra: Record<string, string> = {}) => ({
@@ -54,6 +80,8 @@ async function tgSend(text: string) {
 const HELP = [
   "🤖 JARVIS on Telegram — manage your lists:",
   "• just type text → add a PRIVATE task",
+  "• text with a time → timed reminder, e.g. 'remind me tomorrow 9am to check emails'",
+  "• /remind <when> <text> → force a reminder",
   "• /b <text> → add a BUSINESS task",
   "• /list → show open tasks (both lists)",
   "• /done <id or words> → mark a task done",
@@ -115,7 +143,25 @@ async function handle(text: string): Promise<string> {
     return `🗑️ Deleted reminder ${arg}`;
   }
 
-  // Default: any plain text becomes a private task (quick capture).
+  // /remind <text with a time> — force reminder parsing.
+  if (lower.startsWith("/remind")) {
+    const body = arg || raw;
+    const when = parseWhen(body);
+    if (!when) return "When? Try: /remind tomorrow 9am check emails";
+    const msg = cleanReminderText(body, when.matchText, when.index);
+    const t = await sbInsert("tasks", { id: newId(), text: msg, category: "private", done: false, pending: false, remind_at: when.iso, reminded: false });
+    return `⏰ Reminder set: "${t.text}" for ${when.iso.slice(0, 16).replace("T", " ")} [${t.id}]`;
+  }
+
+  // Default: if the text contains a time, make a TASK WITH A REMINDER; otherwise
+  // a plain private task. So "remind me tomorrow 9am to check emails" becomes a
+  // real timed reminder that fires to Telegram.
+  const when = parseWhen(raw);
+  if (when) {
+    const msg = cleanReminderText(raw, when.matchText, when.index);
+    const t = await sbInsert("tasks", { id: newId(), text: msg, category: "private", done: false, pending: false, remind_at: when.iso, reminded: false });
+    return `⏰ Reminder set: "${t.text}" for ${when.iso.slice(0, 16).replace("T", " ")} [${t.id}]\n(→ /help for more)`;
+  }
   const t = await sbInsert("tasks", { id: newId(), text: raw, category: "private", done: false, pending: false });
   return `🔒 Added private task: ${t.text} [${t.id}]\n(type /help for commands)`;
 }

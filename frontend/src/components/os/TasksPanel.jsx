@@ -97,8 +97,11 @@ export default function TasksPanel() {
     </div>
   );
 
-  const Section = ({ label, items }) => (
-    <div style={{ marginBottom: 14 }}>
+  // Plain render function (NOT a component) so a refresh/re-render doesn't create
+  // a new component type and remount the subtree — which was destroying an open
+  // reminder editor mid-edit (the "date field autocloses" bug).
+  const section = (label, items) => (
+    <div key={label} style={{ marginBottom: 14 }}>
       <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-3)', margin: '0 2px 8px', textTransform: 'uppercase', letterSpacing: 0.3 }}>
         {label} ({items.length})
       </div>
@@ -223,8 +226,8 @@ export default function TasksPanel() {
         )}
         {openTasks.length > 0 && (
           <>
-            <Section label="💼 Business" items={businessOpen} />
-            <Section label="🔒 Private" items={privateOpen} />
+            {section('💼 Business', businessOpen)}
+            {section('🔒 Private', privateOpen)}
           </>
         )}
 
