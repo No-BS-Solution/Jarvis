@@ -107,26 +107,14 @@ async def list_directory(path: str) -> str:
 
 
 async def create_note(title: str, content: str) -> str:
-    """Create a markdown note in the Notes directory."""
+    """Create a note. Routes through notes_store, so it lands in the cloud `notes`
+    table when Supabase is configured (synced to Telegram), else a local .md file."""
     def _create() -> str:
-        notes_dir = cfg.NOTES_DIR
-        notes_dir.mkdir(parents=True, exist_ok=True)
-
-        # Sanitize filename
-        safe_title = "".join(c for c in title if c.isalnum() or c in " -_").strip()
-        if not safe_title:
-            safe_title = f"note-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-
-        filename = f"{safe_title}.md"
-        filepath = notes_dir / filename
-
-        # Add frontmatter
-        now = datetime.now().strftime("%Y-%m-%d %H:%M")
-        full_content = f"---\ntitle: {title}\ndate: {now}\n---\n\n{content}"
-
-        filepath.write_text(full_content, encoding="utf-8")
-        log.info(f"Created note: {filepath}")
-        return f"Note saved: {filepath}"
+        import notes_store
+        t = (title or "").strip() or f"note-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        n = notes_store.create_note(t, content or "")
+        log.info(f"Created note: {n.get('name')}")
+        return f"Note saved: {n.get('name')}"
 
     return await asyncio.to_thread(_create)
 

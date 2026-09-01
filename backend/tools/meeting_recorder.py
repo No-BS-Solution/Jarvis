@@ -230,22 +230,10 @@ async def transcribe_and_store(audio: np.ndarray | None) -> dict:
 
 
 def _write_meeting_note(info: dict, transcript: str, duration_s: float) -> str:
-    """Render the captured meeting as a Markdown note in cfg.NOTES_DIR."""
+    """Save the captured meeting as a note. Cloud `notes` table (kind='meeting')
+    when Supabase is on — so it syncs to Telegram — else a local Markdown file."""
     now = datetime.now()
-    d = cfg.NOTES_DIR
-    d.mkdir(parents=True, exist_ok=True)
-
-    safe_title = "".join(c for c in info["title"] if c.isalnum() or c in " -_").strip() or "Meeting"
-    fname = f"{now:%Y-%m-%d %H%M} {safe_title}"[:80].strip()
-    path = d / f"{fname}.md"
-
-    lines = [
-        "---",
-        f"type: meeting",
-        f"date: {now:%Y-%m-%d %H:%M}",
-        f"duration_min: {round(duration_s / 60, 1)}",
-        "---",
-        "",
+    body_lines = [
         f"# {info['title']}",
         f"_Captured {now:%A, %d %b %Y at %H:%M} · {round(duration_s / 60, 1)} min_",
         "",
@@ -255,16 +243,14 @@ def _write_meeting_note(info: dict, transcript: str, duration_s: float) -> str:
         "## Action items",
     ]
     if info["action_items"]:
-        lines += [f"- [ ] {item}" for item in info["action_items"]]
+        body_lines += [f"- [ ] {item}" for item in info["action_items"]]
     else:
-        lines.append("_None captured._")
-    lines += ["", "## Transcript"]
+        body_lines.append("_None captured._")
+    body_lines += ["", "## Transcript"]
     if transcript.strip():
-        lines.append(transcript.strip())
+        body_lines.append(transcript.strip())
     else:
-        # Never leave the note blank — explain why there's no transcript so the
-        # user knows it's an audio-capture issue, not a lost meeting.
-        lines.append(
+        body_lines.append(
             "_No speech was transcribed._ This usually means the meeting audio "
             "wasn't reaching the recorder: check that Windows isn't muting the "
             "output device, that the meeting app (Teams/Zoom) is actually playing "
@@ -272,8 +258,23 @@ def _write_meeting_note(info: dict, transcript: str, duration_s: float) -> str:
             "The recorder mixes system audio (other people) with your mic; if both "
             "were silent or the loopback device was unavailable, nothing is captured."
         )
+    body = "\n".join(body_lines)
 
-    path.write_text("\n".join(lines), encoding="utf-8")
+    import notes_store, supabase_store
+    if supabase_store.enabled():
+        n = notes_store.create_note(info["title"] or "Meeting", body, kind="meeting")
+        log.info(f"📝 Meeting note → cloud ({n.get('id')})")
+        return n.get("name") or info["title"]
+
+    # Local fallback: Markdown file with frontmatter.
+    d = cfg.NOTES_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    safe_title = "".join(c for c in info["title"] if c.isalnum() or c in " -_").strip() or "Meeting"
+    fname = f"{now:%Y-%m-%d %H%M} {safe_title}"[:80].strip()
+    path = d / f"{fname}.md"
+    fm = ["---", "type: meeting", f"date: {now:%Y-%m-%d %H:%M}",
+          f"duration_min: {round(duration_s / 60, 1)}", "---", ""]
+    path.write_text("\n".join(fm) + body, encoding="utf-8")
     log.info(f"📝 Meeting note written → {path}")
     return path.stem
 
