@@ -17,6 +17,10 @@ import os
 import uuid
 from datetime import datetime
 
+import supabase_store as _sb
+
+_TABLE = "reminders"
+
 # Keep the file next to the DB so it lives in the packaged app's writable
 # userData dir (JARVIS_DB_PATH), not inside the read-only install folder.
 _db = os.getenv("JARVIS_DB_PATH")
@@ -26,6 +30,27 @@ _FILE = os.path.join(_DIR, "reminders.json")
 
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
+
+
+def _naive(v: "str | None") -> "str | None":
+    """Strip any tz offset so cloud timestamptz values round-trip as wall-clock."""
+    if not v:
+        return v
+    try:
+        dt = datetime.fromisoformat(str(v).replace("Z", "").strip())
+        if dt.tzinfo is not None:
+            dt = dt.replace(tzinfo=None)
+        return dt.replace(microsecond=0).isoformat()
+    except Exception:
+        return v
+
+
+def _from_sb(it: "dict | None") -> "dict | None":
+    if not it:
+        return None
+    return {"id": it.get("id"), "message": it.get("message", ""),
+            "fire_at": _naive(it.get("fire_at")), "created_at": it.get("created_at"),
+            "fired": bool(it.get("fired"))}
 
 
 def _load() -> list[dict]:
@@ -46,13 +71,13 @@ def _save(items: list[dict]) -> None:
 
 def add(message: str, fire_at: datetime) -> dict:
     """Persist a reminder due at `fire_at` (naive local datetime)."""
-    item = {
-        "id": uuid.uuid4().hex[:8],
-        "message": " ".join((message or "").split()) or "(reminder)",
-        "fire_at": fire_at.replace(microsecond=0).isoformat(),
-        "created_at": _now(),
-        "fired": False,
-    }
+    msg = " ".join((message or "").split()) or "(reminder)"
+    fa = fire_at.replace(microsecond=0).isoformat()
+    if _sb.enabled():
+        return _from_sb(_sb.insert(_TABLE, {"id": uuid.uuid4().hex[:8], "message": msg,
+                                            "fire_at": fa, "fired": False}))
+    item = {"id": uuid.uuid4().hex[:8], "message": msg, "fire_at": fa,
+            "created_at": _now(), "fired": False}
     items = _load()
     items.append(item)
     _save(items)
@@ -61,10 +86,13 @@ def add(message: str, fire_at: datetime) -> dict:
 
 def set_fire_at(reminder_id: str, fire_at: datetime) -> "dict | None":
     """Change a reminder's time and mark it un-fired so it fires at the new time."""
+    fa = fire_at.replace(microsecond=0).isoformat()
+    if _sb.enabled():
+        return _from_sb(_sb.update(_TABLE, reminder_id, {"fire_at": fa, "fired": False}))
     items = _load()
     for it in items:
         if it["id"] == reminder_id:
-            it["fire_at"] = fire_at.replace(microsecond=0).isoformat()
+            it["fire_at"] = fa
             it["fired"] = False
             _save(items)
             return it
@@ -72,6 +100,9 @@ def set_fire_at(reminder_id: str, fire_at: datetime) -> "dict | None":
 
 
 def get(reminder_id: str) -> "dict | None":
+    if _sb.enabled():
+        rows = _sb.select(_TABLE, filters={"id": f"eq.{reminder_id}"})
+        return _from_sb(rows[0]) if rows else None
     for it in _load():
         if it["id"] == reminder_id:
             return it
@@ -79,6 +110,10 @@ def get(reminder_id: str) -> "dict | None":
 
 
 def mark_fired(reminder_id: str) -> None:
+    if _sb.enabled():
+        try: _sb.update(_TABLE, reminder_id, {"fired": True})
+        except Exception: pass
+        return
     items = _load()
     changed = False
     for it in items:
@@ -90,6 +125,11 @@ def mark_fired(reminder_id: str) -> None:
 
 
 def delete(reminder_id: str) -> bool:
+    if _sb.enabled():
+        if not get(reminder_id):
+            return False
+        _sb.delete(_TABLE, reminder_id)
+        return True
     items = _load()
     kept = [it for it in items if it["id"] != reminder_id]
     if len(kept) == len(items):
@@ -100,6 +140,8 @@ def delete(reminder_id: str) -> bool:
 
 def pending() -> list[dict]:
     """All not-yet-fired reminders (past OR future)."""
+    if _sb.enabled():
+        return [_from_sb(it) for it in _sb.select(_TABLE, filters={"fired": "eq.false"})]
     return [it for it in _load() if not it.get("fired")]
 
 
@@ -115,6 +157,8 @@ def upcoming() -> list[dict]:
 
 def purge_fired(keep_recent: int = 50) -> None:
     """Drop old fired reminders so the file doesn't grow unbounded."""
+    if _sb.enabled():
+        return  # cloud rows are small; skip local-file housekeeping
     items = _load()
     fired = [it for it in items if it.get("fired")]
     if len(fired) <= keep_recent:
