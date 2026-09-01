@@ -109,19 +109,21 @@ def get(reminder_id: str) -> "dict | None":
     return None
 
 
-def mark_fired(reminder_id: str) -> None:
+def mark_fired(reminder_id: str) -> bool:
+    """Claim this reminder: set fired=true only if it wasn't already. Returns True
+    if THIS caller flipped it (so it should send) — prevents PC + cloud both firing."""
     if _sb.enabled():
-        try: _sb.update(_TABLE, reminder_id, {"fired": True})
-        except Exception: pass
-        return
+        try: return _sb.claim(_TABLE, reminder_id, "fired")
+        except Exception: return False
     items = _load()
-    changed = False
     for it in items:
-        if it["id"] == reminder_id and not it.get("fired"):
+        if it["id"] == reminder_id:
+            if it.get("fired"):
+                return False
             it["fired"] = True
-            changed = True
-    if changed:
-        _save(items)
+            _save(items)
+            return True
+    return False
 
 
 def delete(reminder_id: str) -> bool:

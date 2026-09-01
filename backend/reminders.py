@@ -79,10 +79,13 @@ def _reload_task_reminders() -> None:
 
 
 async def _fire_task_reminder(task_id: str, text: str, late: bool = False) -> None:
+    # Claim first — skip if the cloud cron already fired it (no double send).
     try:
-        tasks_store.mark_reminded(task_id)
+        won = tasks_store.mark_reminded(task_id)
     except Exception:
-        pass
+        won = True
+    if not won:
+        return
     prefix = "⏰ Task reminder" + (" (was due earlier)" if late else "")
     await _fire_reminder(f"{prefix}: {text}")
     if _emit:  # refresh the To-do panel (the reminder chip clears once fired)
@@ -277,11 +280,15 @@ def _reload_persisted_reminders() -> None:
 
 
 async def _fire_persisted(reminder_id: str, message: str, late: bool = False) -> None:
+    # Claim first — if the cloud cron (PC-off path) already fired this, skip so
+    # the user doesn't get it twice.
     try:
         import reminders_store
-        reminders_store.mark_fired(reminder_id)
+        won = reminders_store.mark_fired(reminder_id)
     except Exception:
-        pass
+        won = True
+    if not won:
+        return
     prefix = "⏰ Reminder" + (" (was due earlier)" if late else "")
     await _fire_reminder(f"{prefix}: {message}")
 

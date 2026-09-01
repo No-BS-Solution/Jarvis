@@ -132,19 +132,22 @@ def set_remind_at(task_id: str, remind_at: "str | None") -> "dict | None":
     return None
 
 
-def mark_reminded(task_id: str) -> None:
+def mark_reminded(task_id: str) -> bool:
+    """Claim this task's reminder: set reminded=true only if it wasn't already.
+    Returns True if THIS caller flipped it (so it should send) — prevents the PC
+    and the cloud cron both firing the same reminder."""
     if _sb.enabled():
-        try: _sb.update(_TABLE, task_id, {"reminded": True})
-        except Exception: pass
-        return
+        try: return _sb.claim(_TABLE, task_id, "reminded")
+        except Exception: return False
     tasks = _load()
-    changed = False
     for t in tasks:
-        if t["id"] == task_id and not t.get("reminded"):
+        if t["id"] == task_id:
+            if t.get("reminded"):
+                return False
             t["reminded"] = True
-            changed = True
-    if changed:
-        _save(tasks)
+            _save(tasks)
+            return True
+    return False
 
 
 def get_task(task_id: str) -> "dict | None":
