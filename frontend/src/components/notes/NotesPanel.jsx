@@ -46,28 +46,25 @@ export default function NotesPanel() {
     load().then((list) => setSelected(list[0] || null));
   }, [open]);
 
-  const remove = async (name) => {
-    await api.deleteNote(name);
-    const next = notes.filter((n) => n.name !== name);
+  const remove = async (id) => {
+    await api.deleteNote(id);
+    const next = notes.filter((n) => n.id !== id);
     setNotes(next);
-    if (selected?.name === name) setSelected(next[0] || null);
+    if (selected?.id === id) setSelected(next[0] || null);
   };
 
-  const startNew = () => setEditor({ title: '', content: '', original: null });
-  const startEdit = () => selected && setEditor({ title: selected.name, content: selected.content, original: selected.name });
+  const startNew = () => setEditor({ title: '', content: '', id: null });
+  const startEdit = () => selected && setEditor({ title: selected.name, content: selected.content, id: selected.id });
 
   const saveEditor = async () => {
     const title = editor.title.trim();
     if (!title) { setToast({ text: 'Give the note a title', tone: 'error' }); return; }
     setSaving(true);
     try {
-      // Renaming an existing note: write the new title, then drop the old file.
-      await api.createNote(title, editor.content);
-      if (editor.original && editor.original !== title) {
-        try { await api.deleteNote(editor.original); } catch { /* noop */ }
-      }
+      // id set → update in place (rename handled server-side); else create new.
+      const saved = await api.createNote(title, editor.content, editor.id || undefined);
       const list = await load();
-      setSelected(list.find((n) => n.name === title) || list[0] || null);
+      setSelected(list.find((n) => n.id === saved.id) || list.find((n) => n.name === title) || list[0] || null);
       setEditor(null);
       setToast({ text: 'Note saved ✓', tone: 'ok' });
     } catch (e) {
@@ -100,12 +97,14 @@ export default function NotesPanel() {
               </div>
             )}
             {notes.map((n) => (
-              <button key={n.name} onClick={() => setSelected(n)} className="glass-hoverable" style={{
+              <button key={n.id} onClick={() => setSelected(n)} className="glass-hoverable" style={{
                 textAlign: 'left', padding: '10px 12px', borderRadius: 12, cursor: 'pointer', border: '1px solid var(--glass-border)',
-                background: selected?.name === n.name ? 'var(--os-accent-soft)' : 'var(--glass-strong)',
+                background: selected?.id === n.id ? 'var(--os-accent-soft)' : 'var(--glass-strong)',
               }}>
-                <div style={{ fontSize: 13, fontWeight: 600, color: selected?.name === n.name ? 'var(--os-accent)' : 'var(--ink)',
-                  whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{n.name}</div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: selected?.id === n.id ? 'var(--os-accent)' : 'var(--ink)',
+                  whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {n.kind === 'meeting' ? '🎙️ ' : ''}{n.name}
+                </div>
                 <div style={{ fontSize: 10, color: 'var(--ink-3)' }}>{relativeTime(n.modified)}</div>
               </button>
             ))}
@@ -118,7 +117,7 @@ export default function NotesPanel() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
                   <span style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink)', flex: 1 }}>{selected.name}</span>
                   <Button size="sm" onClick={startEdit}>Edit</Button>
-                  <Button variant="danger" size="sm" onClick={() => remove(selected.name)}>Delete</Button>
+                  <Button variant="danger" size="sm" onClick={() => remove(selected.id)}>Delete</Button>
                 </div>
                 <div className="md-body" style={{ fontSize: 13.5, color: 'var(--ink)', lineHeight: 1.6 }}>
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{stripFrontmatter(selected.content)}</ReactMarkdown>

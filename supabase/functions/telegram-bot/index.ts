@@ -87,7 +87,7 @@ const HELP = [
   "• /done <id or words> → mark a task done",
   "• /del <id> → delete a task",
   "• /rem → list reminders",
-  "• /delrem <id> → delete a reminder",
+  "• /notes → list notes · /note <id> → read one",
   "• /help → this",
 ].join("\n");
 
@@ -141,6 +141,22 @@ async function handle(text: string): Promise<string> {
   if (lower.startsWith("/delrem ")) {
     await sbDelete("reminders", arg);
     return `🗑️ Deleted reminder ${arg}`;
+  }
+
+  if (lower === "/notes") {
+    const notes = await sbSelect("notes", "select=id,title,kind&order=updated_at.desc&limit=25");
+    if (!notes.length) return "No notes yet.";
+    return "📝 Notes:\n" + notes.map((n) => `  [${n.id}] ${n.kind === "meeting" ? "🎙️ " : ""}${n.title}`).join("\n") + "\n\nRead one: /note <id>";
+  }
+  if (lower.startsWith("/note ")) {
+    const rows = await sbSelect("notes", `select=title,body&id=eq.${arg}`);
+    if (!rows.length) return `No note ${arg}.`;
+    const body = rows[0].body || "(empty)";
+    return `📝 ${rows[0].title}\n\n${body.length > 3500 ? body.slice(0, 3500) + "\n…(truncated)" : body}`;
+  }
+  if (lower.startsWith("/delnote ")) {
+    await sbDelete("notes", arg);
+    return `🗑️ Deleted note ${arg}`;
   }
 
   // /remind <text with a time> — force reminder parsing.

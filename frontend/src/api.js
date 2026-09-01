@@ -75,8 +75,9 @@ export const api = {
 
   // Notes (meeting notes, action plans, summaries the apprentice saves)
   listNotes: () => req('/api/notes'),
-  createNote: (title, content) => req('/api/notes', { method: 'POST', body: JSON.stringify({ title, content }) }),
-  deleteNote: (name) => req(`/api/notes/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  // id set → update that note; omit → create new.
+  createNote: (title, content, id) => req('/api/notes', { method: 'POST', body: JSON.stringify({ title, content, id }) }),
+  deleteNote: (id) => req(`/api/notes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // Meetings (native capture: audio -> Whisper -> Claude)
   meetingStatus: () => req('/api/meetings/status'),

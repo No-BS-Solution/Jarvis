@@ -1,68 +1,60 @@
 """
 JARVIS — Notes API
 
-Lists and reads the Markdown notes the apprentice saves (meeting notes, action
-plans, research summaries). Notes live in cfg.NOTES_DIR (default ~/Notes).
+Lists/reads/writes notes (hand-written + meeting captures). Backed by Supabase
+when configured (cloud sync across PC + Telegram), else local Markdown files.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from config import cfg
+import notes_store
 
 log = logging.getLogger("jarvis.api.notes")
 router = APIRouter(tags=["notes"])
 
 
-def _notes_dir():
-    d = cfg.NOTES_DIR
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
 class NoteCreate(BaseModel):
     title: str
     content: str
+    id: str | None = None  # if set, update that note instead of creating a new one
 
 
 @router.get("/notes")
 async def list_notes():
-    d = _notes_dir()
-    items = []
-    for p in sorted(d.glob("*.md"), key=lambda x: x.stat().st_mtime, reverse=True):
-        try:
-            text = p.read_text(encoding="utf-8")
-        except Exception:
-            text = ""
-        items.append({
-            "name": p.stem,
-            "file": p.name,
-            "preview": text[:160],
-            "content": text,
-            "modified": datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc).isoformat(),
-        })
-    return {"notes": items, "dir": str(d)}
+    notes = notes_store.list_notes()
+    for n in notes:
+        n["preview"] = (n.get("content") or "")[:160]
+    return {"notes": notes, "dir": "cloud" if _cloud() else str(_local_dir())}
 
 
 @router.post("/notes")
-async def create_note(body: NoteCreate):
-    d = _notes_dir()
-    safe = "".join(c for c in body.title if c.isalnum() or c in " -_").strip() or "note"
-    path = d / f"{safe}.md"
-    path.write_text(body.content, encoding="utf-8")
-    return {"ok": True, "file": path.name}
+async def create_or_update_note(body: NoteCreate):
+    if body.id:
+        n = notes_store.update_note(body.id, body.title, body.content)
+        if not n:
+            raise HTTPException(404, "Note not found")
+        return {"ok": True, **n}
+    n = notes_store.create_note(body.title, body.content)
+    return {"ok": True, **n}
 
 
-@router.delete("/notes/{name}")
-async def delete_note(name: str):
-    d = _notes_dir()
-    path = d / f"{name}.md"
-    if not path.exists():
+@router.delete("/notes/{note_id}")
+async def delete_note(note_id: str):
+    if not notes_store.delete_note(note_id):
         raise HTTPException(404, "Note not found")
-    path.unlink()
     return {"ok": True}
+
+
+def _cloud() -> bool:
+    import supabase_store
+    return supabase_store.enabled()
+
+
+def _local_dir():
+    from config import cfg
+    return cfg.NOTES_DIR
