@@ -313,6 +313,13 @@ def _parse_start(v, now: datetime):
 def schedule_meeting_reminders(meetings: list[dict]) -> str:
     """meetings: [{title, start}] (start = 'HH:MM' today or ISO). Schedule a
     5-min-before heads-up and an at-start record prompt for each future meeting."""
+    # Cache today's schedule so follow-up "what's my next meeting?" is answered
+    # from memory + the clock, not by re-opening Teams.
+    try:
+        import schedule_store
+        schedule_store.save_today(meetings or [])
+    except Exception:
+        pass
     if _scheduler is None:
         return "Reminders aren't available right now."
     now = datetime.now()
