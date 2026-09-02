@@ -1,0 +1,16 @@
+{
+  "date": "2026-09-02",
+  "saved_at": "2026-09-02T10:30:16",
+  "meetings": [
+    {
+      "title": "Platform sync",
+      "start": "11:00",
+      "account": "HTEC"
+    },
+    {
+      "title": "1:1 with Ana",
+      "start": "23:30",
+      "account": ""
+    }
+  ]
+}

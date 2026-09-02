@@ -72,6 +72,13 @@ def insert(table: str, row: dict) -> dict:
     return rows[0] if rows else row
 
 
+def upsert(table: str, row: dict, on_conflict: str) -> dict:
+    """Insert or update on primary/unique key conflict (PostgREST upsert)."""
+    rows = _rest("POST", table, params={"on_conflict": on_conflict}, json=row,
+                 prefer="resolution=merge-duplicates,return=representation")
+    return rows[0] if rows else row
+
+
 def update(table: str, row_id: str, fields: dict) -> "dict | None":
     rows = _rest("PATCH", table, params={"id": f"eq.{row_id}"},
                  json=fields, prefer="return=representation")

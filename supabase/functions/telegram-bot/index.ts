@@ -78,17 +78,31 @@ async function tgSend(text: string) {
 }
 
 const HELP = [
-  "🤖 JARVIS on Telegram — manage your lists:",
-  "• just type text → add a PRIVATE task",
-  "• text with a time → timed reminder, e.g. 'remind me tomorrow 9am to check emails'",
-  "• /remind <when> <text> → force a reminder",
+  "🤖 JARVIS on Telegram",
+  "",
+  "TASKS",
+  "• <text> → add a PRIVATE task",
   "• /b <text> → add a BUSINESS task",
-  "• /list → show open tasks (both lists)",
-  "• /done <id or words> → mark a task done",
+  "• /list → open tasks (both lists)",
+  "• /done <id or words> → mark done",
   "• /del <id> → delete a task",
+  "",
+  "REMINDERS",
+  "• <text with a time> → timed reminder (e.g. 'remind me tomorrow 9am to check emails')",
+  "• /remind <when> <text> → force a reminder",
   "• /rem → list reminders",
-  "• /notes → list notes · /note <id> → read one",
-  "• /help → this",
+  "• /delrem <id> → delete a reminder",
+  "",
+  "SCHEDULE (after 'start my day' on the PC)",
+  "• /next → your next meeting",
+  "• /schedule (or /today) → today's meetings",
+  "",
+  "NOTES",
+  "• /notes → list notes",
+  "• /note <id> → read a note",
+  "• /delnote <id> → delete a note",
+  "",
+  "• /help → this list",
 ].join("\n");
 
 function fmtTask(t: any): string {
@@ -141,6 +155,24 @@ async function handle(text: string): Promise<string> {
   if (lower.startsWith("/delrem ")) {
     await sbDelete("reminders", arg);
     return `🗑️ Deleted reminder ${arg}`;
+  }
+
+  if (lower === "/next" || lower === "/schedule" || lower === "/today") {
+    const nowLocal = new Date().toLocaleString("sv-SE", { timeZone: USER_TZ });
+    const today = nowLocal.slice(0, 10);
+    const hhmm = nowLocal.slice(11, 16);
+    const rows = await sbSelect("schedule", `select=meetings&day=eq.${today}`);
+    const meetings: any[] = rows.length ? (rows[0].meetings || []) : [];
+    if (!meetings.length) return "No schedule saved for today — run 'start my day' on the PC first.";
+    const startOf = (m: any) => { const s = String(m.start || ""); return s.includes("T") ? s.slice(11, 16) : s.slice(0, 5); };
+    const sorted = meetings.slice().sort((a, b) => startOf(a).localeCompare(startOf(b)));
+    if (lower === "/next") {
+      const next = sorted.find((m) => startOf(m) > hhmm);
+      if (!next) return "No more meetings today ✅";
+      const acct = next.account ? ` [${next.account}]` : "";
+      return `⏭️ Next: ${startOf(next)} — ${next.title}${acct}`;
+    }
+    return "📅 Today:\n" + sorted.map((m) => `  • ${startOf(m)} — ${m.title}${m.account ? ` [${m.account}]` : ""}`).join("\n");
   }
 
   if (lower === "/notes") {

@@ -26,7 +26,8 @@ def save_today(meetings: list[dict]) -> None:
         if not title:
             continue
         clean.append({"title": title, "start": m.get("start", ""), "account": m.get("account", "")})
-    data = {"date": date.today().isoformat(),
+    today = date.today().isoformat()
+    data = {"date": today,
             "saved_at": datetime.now().isoformat(timespec="seconds"),
             "meetings": clean}
     try:
@@ -34,6 +35,13 @@ def save_today(meetings: list[dict]) -> None:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
         os.replace(tmp, _FILE)
+    except Exception:
+        pass
+    # Also push to the cloud so Telegram can answer "what's next" with the PC off.
+    try:
+        import supabase_store as _sb
+        if _sb.enabled():
+            _sb.upsert("schedule", {"day": today, "meetings": clean}, "day")
     except Exception:
         pass
 
