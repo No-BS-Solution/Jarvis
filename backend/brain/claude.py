@@ -932,14 +932,17 @@ def _build_system_prompt() -> str:
         f"from home.\n"
         f"      a. Reuse an existing HRM tab if one is already open in the browser (list_windows / check tabs and "
         f"switch to it); otherwise open {hrm_url} .\n"
-        f"      b. ui_inspect the page and ui_click the status control at the TOP-RIGHT that shows 'Offline' to open "
-        f"its dropdown.\n"
-        f"      c. CRITICAL: opening the dropdown is NOT the goal — you MUST then ui_click the 'Work from home' item "
-        f"in that dropdown and then confirm the status now reads 'Work from home'. Do NOT end the turn after only "
-        f"opening the dropdown. If the click doesn't seem to register, ui_inspect again and ui_click 'Work from home' "
-        f"by name; only if that truly fails after a couple of tries, hand back. If HRM shows a sign-in / auth wall, "
-        f"STOP that part and tell the user to sign in (never enter credentials) — but still deliver the agenda "
-        f"summary from steps 1–6.\n"
+        f"      b. Click the status control at the TOP-RIGHT that shows 'Offline' to open its dropdown (ui_inspect + "
+        f"ui_click, or click it in a screenshot).\n"
+        f"      c. CLICK 'Work from home' in the OPEN dropdown. HRM's dropdown is a custom WEB widget whose items "
+        f"usually do NOT appear in ui_inspect — so do NOT keep re-inspecting or re-opening it (that wastes actions and "
+        f"closes the menu, which is what has been failing this step). Instead, with the dropdown OPEN, take EXACTLY ONE "
+        f"get_screen_state and CLICK the 'Work from home' text by the pixel (x, y) you see in that screenshot — this is "
+        f"the ONE place in the whole routine a screenshot is expected; use it decisively. Then confirm the status now "
+        f"reads 'Work from home'. If the menu had closed, click 'Offline' to reopen it and screenshot-click in the same "
+        f"pass. HRM is the KEY action of 'start my day' — make sure it gets DONE; if you're low on actions, finish HRM "
+        f"before re-formatting the agenda. If HRM shows a sign-in / auth wall, stop that part and ask the user to sign "
+        f"in (never enter credentials) — but still deliver the agenda summary from steps 1–6.\n"
         f"  Finish: for a plain agenda ask, end with the grouped summary; for \"start my day\", add a short 'Good "
         f"morning' style recap — your day + confirmation that HRM is set to Work from home (or what blocked it).\n"
         f"📧 CHECKING EMAIL — ALWAYS try read_emails FIRST. It reads ALL the user's configured mailboxes headless "
@@ -1605,7 +1608,7 @@ class ClaudeBrain:
         # GUI tasks need many ui_inspect→ui_click→verify cycles; multi-app
         # routines (start-my-day: 2 Teams accounts + calendar + chats + email +
         # HRM) legitimately run long. Env-overridable.
-        max_iterations = int(os.getenv("JARVIS_MAX_ITERATIONS", "60"))
+        max_iterations = int(os.getenv("JARVIS_MAX_ITERATIONS", "80"))
         full_text = ""
 
         # ── Cost controls ──
@@ -1618,7 +1621,7 @@ class ClaudeBrain:
         # chats + HRM) legitimately need more than a handful of last-resort shots.
         # UI automation is still preferred (ui_inspect is token-free), but this
         # headroom stops the routine dying mid-way. Env-overridable.
-        MAX_SHOTS = int(os.getenv("JARVIS_MAX_SCREENSHOTS", "16"))
+        MAX_SHOTS = int(os.getenv("JARVIS_MAX_SCREENSHOTS", "22"))
         screenshot_count = 0
 
         def _account(usage):
