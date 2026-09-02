@@ -84,12 +84,14 @@ export default function TasksPanel() {
       <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: 'var(--ink)' }}>{t.text}</span>
       {/* reminder time — set / edit / clear right here */}
       <RemindControl task={t} onSet={remind} />
-      {/* move between lists */}
+      {/* move between lists — a swap action (the section header already shows the
+          current list), so it doesn't read like a mislabel */}
       <button onClick={() => move(t.id, catOf(t) === 'business' ? 'private' : 'business')}
         title={catOf(t) === 'business' ? 'Move to Private' : 'Move to Business'}
         style={{ height: 26, padding: '0 9px', borderRadius: 7, cursor: 'pointer', flexShrink: 0,
-          border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 11, fontWeight: 700 }}>
-        {catOf(t) === 'business' ? '→ Private' : '→ Business'}
+          border: '1px solid var(--glass-border)', background: 'var(--glass)', color: 'var(--ink-3)', fontSize: 11, fontWeight: 700,
+          display: 'flex', alignItems: 'center', gap: 4 }}>
+        ⇄ {catOf(t) === 'business' ? 'Private' : 'Business'}
       </button>
       <button onClick={() => del(t.id)} title="Delete"
         style={{ width: 26, height: 26, borderRadius: 7, cursor: 'pointer', flexShrink: 0,
