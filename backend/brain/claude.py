@@ -1651,6 +1651,22 @@ class ClaudeBrain:
                     f"({_now_local.tzname()}). Treat this as 'now' for everything time-relative — "
                     f"today/tomorrow, weekdays like 'next Thursday', deadlines, and when to fire reminders.")
 
+        # Today's schedule, cached when the agenda ran this morning. Answer
+        # follow-ups from THIS instead of re-opening Teams (saves tokens/time).
+        try:
+            from schedule_store import for_prompt as _sched
+            _sched_block = _sched()
+            if _sched_block:
+                volatile += (
+                    "\n\nTODAY'S SCHEDULE (you already read this from Teams earlier today). "
+                    "For 'what's my next meeting?', 'what's next?', 'what's after X?', 'how long until my "
+                    "meeting?' etc., ANSWER FROM THIS LIST compared to the CURRENT DATE & TIME above — do NOT "
+                    "re-open Teams or re-read the calendar. Only re-check Teams if this list is empty/missing or "
+                    "the user explicitly says to refresh/re-check. The next meeting is the earliest start time "
+                    "still after 'now':\n" + _sched_block)
+        except Exception:
+            pass
+
         # Per-query lessons (playbook) + relevant memory. These VARY per query, so
         # they go AFTER the cache breakpoint below and never bust the cached prefix.
         try:
