@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useWebSocket } from '../../hooks/useWebSocket';
+import { useMeetingAlerts } from '../../hooks/useMeetingAlerts';
 import { api } from '../../api';
 
 /**
@@ -15,6 +16,14 @@ import { api } from '../../api';
  */
 export default function MiniWidget() {
   const { state, response, messages, send } = useWebSocket('ws://localhost:8000/ws', { loadHistory: false });
+  const { reminder, meeting, clearReminder, clearMeeting } = useMeetingAlerts('ws://localhost:8000/ws');
+  const [recStarting, setRecStarting] = useState(false);
+  const recordMeeting = async () => {
+    setRecStarting(true);
+    try { await api.startMeeting(); setRecording(true); clearMeeting(); }
+    catch { /* noop */ }
+    finally { setRecStarting(false); }
+  };
   const [value, setValue] = useState('');
   const [showBubble, setShowBubble] = useState(false);
   const [dismissed, setDismissed] = useState(false); // user collapsed the reply card
@@ -110,6 +119,45 @@ export default function MiniWidget() {
       }}
     >
       <div ref={rootRef} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {/* meeting is STARTING → record card with a Record button (right here in
+            the floating bar, no big window) */}
+        {meeting && (
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 10, padding: '11px 12px', WebkitAppRegion: 'no-drag',
+            background: 'rgba(255,255,255,0.98)', border: '1px solid rgba(229,72,77,0.5)', borderRadius: 16,
+            boxShadow: '0 4px 16px rgba(0,0,0,0.14)', animation: 'panelIn 200ms var(--ease-ui)',
+          }}>
+            <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#e5484d', flexShrink: 0,
+              animation: 'runPulse 1.4s ease-in-out infinite' }} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: '#16161c', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                "{meeting.title}" is starting
+              </div>
+              <div style={{ fontSize: 11, color: '#8a8a94' }}>Record it?</div>
+            </div>
+            <button onClick={recordMeeting} disabled={recStarting} title="Record meeting"
+              style={{ height: 32, padding: '0 14px', borderRadius: 999, border: 'none', cursor: 'pointer',
+                background: '#e5484d', color: '#fff', fontSize: 12.5, fontWeight: 700, flexShrink: 0 }}>
+              ● Record
+            </button>
+            <button onClick={clearMeeting} title="Dismiss"
+              style={{ width: 28, height: 28, borderRadius: 999, cursor: 'pointer', flexShrink: 0,
+                border: '1px solid rgba(0,0,0,0.12)', background: 'transparent', color: '#8a8a94', fontSize: 13, lineHeight: 0 }}>✕</button>
+          </div>
+        )}
+
+        {/* transient meeting heads-up (e.g. "X starts in 5 minutes") */}
+        {reminder && !meeting && (
+          <div onClick={clearReminder} style={{
+            alignSelf: 'stretch', padding: '9px 13px', WebkitAppRegion: 'no-drag', cursor: 'pointer',
+            background: 'rgba(255,255,255,0.98)', border: '1px solid rgba(0,0,0,0.1)', borderRadius: 14,
+            boxShadow: '0 4px 14px rgba(0,0,0,0.12)', fontSize: 12.5, fontWeight: 600, color: '#16161c',
+            display: 'flex', alignItems: 'center', gap: 8, animation: 'panelIn 200ms var(--ease-ui)',
+          }}>
+            <span style={{ flexShrink: 0 }}>⏰</span><span style={{ flex: 1, minWidth: 0 }}>{reminder}</span>
+          </div>
+        )}
+
         {/* reply bubble */}
         {bubble && (
           <div style={{

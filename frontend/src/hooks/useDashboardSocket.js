@@ -75,8 +75,9 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
             break;
           case 'reminder':
             setToast({ text: data.text || 'Reminder', tone: 'ok' });
+            // Do NOT pop the big window — the floating widget shows this now.
+            // Keep the native OS toast so it's visible even if JARVIS is hidden.
             if (typeof window !== 'undefined' && window.jarvis) {
-              try { window.jarvis.focusWindow?.(); } catch { /* noop */ }
               try { window.jarvis.notify?.({ title: 'JARVIS reminder', body: (data.text || '').slice(0, 200) }); } catch { /* noop */ }
             }
             break;
@@ -97,12 +98,13 @@ export function useDashboardSocket(url = 'ws://localhost:8000/ws', onRunComplete
             break;
           case 'meeting_record_prompt':
             setMeetingRecordPrompt({ title: data.title || 'Meeting' });
+            // The floating widget shows the Record card now — don't pop the big
+            // window. Native toast still fires so it's visible when JARVIS is hidden.
             if (typeof window !== 'undefined' && window.jarvis) {
-              try { window.jarvis.focusWindow?.(); } catch { /* noop */ }
               try {
                 window.jarvis.notify?.({
                   title: `"${data.title || 'Meeting'}" is starting`,
-                  body: 'Want me to record this meeting? Open JARVIS and tap Record.',
+                  body: 'Want me to record this meeting? Tap Record on the JARVIS bar.',
                 });
               } catch { /* noop */ }
             }
