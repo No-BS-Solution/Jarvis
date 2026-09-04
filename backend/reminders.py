@@ -36,6 +36,7 @@ def setup(scheduler, deliver, emit) -> None:
     _register_checkin()
     _reload_persisted_reminders()
     _reload_task_reminders()
+    _reload_meeting_reminders()
     reschedule_private_todo_push()
 
 
@@ -310,25 +311,17 @@ def _parse_start(v, now: datetime):
         return None
 
 
-def schedule_meeting_reminders(meetings: list[dict]) -> str:
-    """meetings: [{title, start}] (start = 'HH:MM' today or ISO). Schedule a
-    5-min-before heads-up and an at-start record prompt for each future meeting."""
-    # Cache today's schedule so follow-up "what's my next meeting?" is answered
-    # from memory + the clock, not by re-opening Teams.
-    try:
-        import schedule_store
-        schedule_store.save_today(meetings or [])
-    except Exception:
-        pass
+def _arm_meeting_jobs(meetings: list[dict]) -> int:
+    """Schedule the 5-min-before heads-up + at-start record prompt for each future
+    meeting. Job ids are stable (title+time) so re-arming on boot never duplicates."""
     if _scheduler is None:
-        return "Reminders aren't available right now."
+        return 0
     now = datetime.now()
-    scheduled, skipped = 0, 0
+    scheduled = 0
     for m in meetings or []:
         title = (m.get("title") or "Meeting").strip()
         start = _parse_start(m.get("start"), now)
         if not start or start <= now:
-            skipped += 1
             continue
         tag = f"{start.strftime('%H%M')}-{abs(hash(title)) % 100000}"
         pre = start - timedelta(minutes=5)
@@ -340,13 +333,42 @@ def schedule_meeting_reminders(meetings: list[dict]) -> str:
             )
         _scheduler.add_job(
             _fire_record_prompt, "date", run_date=start, args=[title],
-            id=f"meet-start-{tag}", replace_existing=True, misfire_grace_time=180,
+            id=f"meet-start-{tag}", replace_existing=True, misfire_grace_time=600,
         )
         scheduled += 1
+    return scheduled
+
+
+def schedule_meeting_reminders(meetings: list[dict]) -> str:
+    """meetings: [{title, start}] (start = 'HH:MM' today or ISO). Schedule a
+    5-min-before heads-up and an at-start record prompt for each future meeting,
+    and cache the schedule so it can be re-armed on restart and answer follow-ups."""
+    try:
+        import schedule_store
+        schedule_store.save_today(meetings or [])
+    except Exception:
+        pass
+    if _scheduler is None:
+        return "Reminders aren't available right now."
+    scheduled = _arm_meeting_jobs(meetings)
     if scheduled == 0:
         return "No upcoming meetings today to remind about (all in the past or none given)."
     return (f"Set reminders for {scheduled} meeting(s): a heads-up 5 minutes before each, and a "
             f"'want me to record this?' prompt when it starts.")
+
+
+def _reload_meeting_reminders() -> None:
+    """On startup, re-arm today's meeting reminders + record prompts from the
+    cached schedule — so an app restart doesn't lose them (they're in-memory jobs)."""
+    try:
+        import schedule_store
+        data = schedule_store.get_today()
+        if data and data.get("meetings"):
+            n = _arm_meeting_jobs(data["meetings"])
+            if n:
+                log.info(f"⏰ Re-armed {n} meeting reminder(s) from today's cached schedule")
+    except Exception as e:
+        log.warning(f"Could not reload meeting reminders: {e}")
 
 
 async def _fire_reminder(text: str) -> None:
