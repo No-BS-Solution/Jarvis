@@ -14,6 +14,7 @@ export function useMeetingAlerts(url = 'ws://localhost:8000/ws') {
   const wsRef = useRef(null);
   const reconnect = useRef(null);
   const clearTimer = useRef(null);
+  const meetingTimer = useRef(null);
 
   useEffect(() => {
     let closed = false;
@@ -32,6 +33,10 @@ export function useMeetingAlerts(url = 'ws://localhost:8000/ws') {
           clearTimer.current = setTimeout(() => setReminder(''), 15000);
         } else if (msg.type === 'meeting_record_prompt') {
           setMeeting({ title: data.title || 'Meeting' });
+          // Auto-dismiss after 10 min so a stale card can't linger into the next
+          // meeting's heads-up (which is what made it look like it fired early).
+          clearTimeout(meetingTimer.current);
+          meetingTimer.current = setTimeout(() => setMeeting(null), 600000);
         }
       };
       ws.onclose = () => { if (!closed) reconnect.current = setTimeout(connect, 3000); };
@@ -43,6 +48,7 @@ export function useMeetingAlerts(url = 'ws://localhost:8000/ws') {
       closed = true;
       clearTimeout(reconnect.current);
       clearTimeout(clearTimer.current);
+      clearTimeout(meetingTimer.current);
       try { wsRef.current?.close(); } catch { /* noop */ }
     };
   }, [url]);
