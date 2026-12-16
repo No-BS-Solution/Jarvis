@@ -73,7 +73,7 @@ def offline():
     sizes = []
 
     def cap():
-        b64, *_ = desktop._capture_scaled()
+        b64, *_ = desktop._capture_scaled()  # (b64, w, h[, marks])
         sizes.append(len(b64))
 
     rows.append(("capture + encode (get_screen_state)", _time(cap)))

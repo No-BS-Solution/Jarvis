@@ -161,6 +161,8 @@ def _scan(win) -> list[tuple[str, str, object]]:
     cr = iuia.iuia.CreateCacheRequest()
     cr.AddProperty(30005)  # UIA_NamePropertyId
     cr.AddProperty(30003)  # UIA_ControlTypePropertyId
+    cr.AddProperty(30001)  # UIA_BoundingRectanglePropertyId (for screenshot marks)
+    cr.AddProperty(30022)  # UIA_IsOffscreenPropertyId
     arr = win.element_info.element.FindAllBuildCache(4, iuia.iuia.ControlViewCondition, cr)  # 4 = Descendants
     names = iuia.known_control_type_ids
     out = []

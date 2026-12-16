@@ -67,7 +67,7 @@ def test_scroll_direction_and_units(monkeypatch):
 def test_click_mapping_at_display_scaling(monkeypatch, phys, logical, aware):
     monkeypatch.setattr(capture, "grab", lambda: (Image.new("RGB", phys), 0, 0))
     monkeypatch.setattr(pyautogui, "size", lambda: phys if aware else logical)
-    b64, w, h = desktop._capture_scaled()
+    b64, w, h, _ = desktop._capture_scaled()
     assert max(w, h) == cfg.SHOT_MAX_SIDE and capture.media_type(b64) == "image/jpeg"
     target = phys if aware else logical
     # centre of the image the model saw → centre of the screen pyautogui clicks on
@@ -125,3 +125,34 @@ def test_identical_screenshot_comes_back_as_text(monkeypatch):
     assert "screenshot_b64" in first
     assert isinstance(second, str) and "No visible change" in second
     assert "screenshot_b64" in third
+
+
+def test_window_crop_maps_clicks_back_to_screen(monkeypatch):
+    # 150%: physical 2880x1620, DPI-aware; active window at (600,300)-(2520,1380)
+    monkeypatch.setattr(capture, "grab", lambda: (Image.new("RGB", (2880, 1620)), 0, 0))
+    monkeypatch.setattr(pyautogui, "size", lambda: (2880, 1620))
+    monkeypatch.setattr(desktop, "_foreground_box", lambda w, h: (600, 300, 2520, 1380))
+    b64, w, h, _ = desktop._capture_scaled("window")
+    assert (w, h) == (1280, 720)
+    assert desktop._to_screen(0, 0) == (600, 300)
+    assert desktop._to_screen(640, 360) == (1560, 840)   # centre of the window
+
+
+def test_marks_number_onscreen_controls_as_refs(monkeypatch):
+    from tools import win_control as wc
+
+    class R:
+        def __init__(self, l, t, r, b):
+            self.left, self.top, self.right, self.bottom = l, t, r, b
+
+    class El:
+        def __init__(self, rect, off=False):
+            self.CachedBoundingRectangle, self.CachedIsOffscreen = rect, off
+
+    send, hidden, ok = El(R(100, 100, 200, 140)), El(R(0, 0, 50, 50), off=True), El(R(300, 300, 400, 340))
+    monkeypatch.setattr(wc, "_find_window", lambda t: None)
+    monkeypatch.setattr(wc, "_scan", lambda win: [("Button", "Send", send), ("Button", "Hidden", hidden),
+                                                  ("Edit", "Search", ok)])
+    legend = desktop._draw_marks(Image.new("RGB", (1280, 720)), (0, 0, 1920, 1080), 1.5, 1.5)
+    assert "#1 [Button] Send" in legend and "#2 [Edit] Search" in legend and "Hidden" not in legend
+    assert wc._refs == {1: send, 2: ok}
