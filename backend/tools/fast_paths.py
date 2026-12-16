@@ -24,21 +24,27 @@ _FIRST_VIDEO = re.compile(r'"videoRenderer":\{"videoId":"([\w-]{11})"')
 _TITLE = re.compile(r'"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"')
 
 
+# App deep links that open straight to the right screen in one call. Allow-listed
+# because the model's URL is untrusted: no file:, javascript:, shell: etc.
+_APP_SCHEMES = {"mailto", "msteams", "spotify", "ms-settings"}
+
+
 def _normalize(url: str) -> str | None:
-    """http(s) only — the model's URL is untrusted, so no file:, javascript:, etc."""
     url = (url or "").strip()
     if url.startswith("www."):
         url = "https://" + url
     p = urlparse(url)
-    return url if p.scheme in ("http", "https") and p.netloc else None
+    if p.scheme in ("http", "https"):
+        return url if p.netloc else None
+    return url if p.scheme in _APP_SCHEMES else None
 
 
 def open_url(url: str) -> str:
     safe = _normalize(url)
     if not safe:
-        return f"Refused to open '{url}': only http(s) URLs are allowed."
-    webbrowser.open(safe, new=2)
-    return f"Opened {safe} in the default browser."
+        return f"Refused to open '{url}': only http(s) and {', '.join(sorted(_APP_SCHEMES))}: links are allowed."
+    webbrowser.open(safe, new=2)  # non-http schemes go to their registered app (Teams, Spotify…)
+    return f"Opened {safe}."
 
 
 def first_video(html: str) -> tuple[str, str] | None:
