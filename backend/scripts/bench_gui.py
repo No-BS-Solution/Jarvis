@@ -94,6 +94,13 @@ def offline():
     except (ImportError, AttributeError):
         pass  # pre-settle versions of JARVIS
 
+    try:  # read-only UI Automation on whatever window is in front
+        from tools import win_control
+        rows.append(("list_windows", _time(win_control.list_windows, 3)))
+        rows.append(("ui_inspect (foreground window)", _time(lambda: win_control.ui_inspect(""), 3)))
+    except Exception:
+        pass
+
     print("\n== Offline pipeline (median) ==")
     for label, sec in rows:
         print(f"  {label:<40}{_ms(sec)}")
