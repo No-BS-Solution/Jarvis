@@ -150,7 +150,7 @@ _UI_AUTOMATION = (
     "(vision tokens) and error-prone. Use them ONLY when ui_inspect can't find the control (e.g. a canvas, a "
     "game, an unusual web widget). Never default to screenshots for standard buttons, menus, fields, or links.\n"
     "  Pixel fallback (only when UIA fails): get_screen_state() → click(x,y) a point you SEE in that image → "
-    "type_text(text) → hotkey(keys=['enter']) → verify. Give x and y as SEPARATE numbers within the image.\n\n"
+    "type_text(text) → hotkey(keys=['enter']) → verify — issue click + type_text + hotkey TOGETHER in one turn. Give x and y as SEPARATE numbers within the image.\n\n"
 )
 
 _FINISH_RETURN_STUCK = (
