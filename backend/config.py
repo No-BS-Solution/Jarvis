@@ -95,6 +95,9 @@ class Config:
     # Who answers "where is this element?" for the vision fallbacks: gemini | claude
     # (claude uses router.pick("vision"); override with CLAUDE_MODEL_VISION).
     VISION_PROVIDER: str = os.getenv("JARVIS_VISION_PROVIDER", "gemini").lower()
+    # Record a request's safe tool sequence and replay it next time without a
+    # model call per step (routines.py).
+    ROUTINES: bool = os.getenv("JARVIS_ROUTINES", "1") == "1"
     # Microsoft 365 direct access (Graph): Azure app client id; empty = feature off.
     GRAPH_CLIENT_ID: str = os.getenv("JARVIS_GRAPH_CLIENT_ID", "")
     # Global emergency-stop hotkey (Windows): cancels the running task and all input.

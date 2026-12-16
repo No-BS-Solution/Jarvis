@@ -44,3 +44,10 @@ def _clean_memory():
         s.exec(delete(Memory))
     yield
 
+
+
+@pytest.fixture(autouse=True)
+def _isolated_routines(tmp_path, monkeypatch):
+    """Chat-loop tests must never write the user's real routines.json."""
+    import routines
+    monkeypatch.setattr(routines, "_FILE", tmp_path / "routines.json")
