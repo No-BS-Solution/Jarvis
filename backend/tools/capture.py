@@ -8,9 +8,13 @@ available, mss otherwise), and encoding the image we send to a vision model
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import logging
+import time
+
+import numpy as np
 
 from PIL import Image
 
@@ -113,3 +117,43 @@ def media_type(data: str | bytes) -> str:
 
 def to_b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
+
+
+# ── Screen-settle detection ───────────────────────────────────
+
+def thumb() -> np.ndarray:
+    """Tiny grayscale snapshot of the screen for cheap change detection."""
+    return np.asarray(grab()[0].reduce(8).convert("L"), dtype=np.int16)
+
+
+def changed(a: np.ndarray | None, b: np.ndarray) -> bool:
+    """True if more than ~0.2% of thumbnail pixels moved noticeably (ignores a blinking caret)."""
+    if a is None or a.shape != b.shape:
+        return True
+    return np.count_nonzero(np.abs(a - b) > 16) > a.size * 0.002
+
+
+async def wait_until_stable(before: np.ndarray | None, timeout: float | None = None,
+                            interval: float = 0.05) -> tuple[float, str]:
+    """Wait after an action until the screen stops changing, instead of a fixed sleep.
+
+    `before` is a thumb() taken just before the action. Returns as soon as a change
+    has happened and then held still for two polls, or when nothing has changed for
+    SETTLE_QUIET seconds (the action had no visible effect). → (seconds, outcome)."""
+    timeout = cfg.SETTLE_TIMEOUT if timeout is None else timeout
+    t0 = time.monotonic()
+    prev, moved, still = before, False, 0
+    while (elapsed := time.monotonic() - t0) < timeout:
+        await asyncio.sleep(interval)
+        cur = thumb()
+        if changed(prev, cur):
+            moved, still = True, 0
+        else:
+            still += 1
+        prev = cur
+        elapsed = time.monotonic() - t0
+        if moved and still >= 2:
+            return elapsed, "settled"
+        if not moved and elapsed >= cfg.SETTLE_QUIET:
+            return elapsed, "no visible change"
+    return timeout, "still changing"

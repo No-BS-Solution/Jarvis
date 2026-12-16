@@ -79,6 +79,11 @@ class Config:
     SHOT_FORMAT: str = os.getenv("JARVIS_SHOT_FORMAT", "jpeg").lower()
     SHOT_MAX_SIDE: int = int(os.getenv("JARVIS_SHOT_MAX_SIDE", "1280"))
     SHOT_JPEG_QUALITY: int = int(os.getenv("JARVIS_SHOT_JPEG_QUALITY", "70"))
+    # After click/type/hotkey/scroll, wait until the screen stops changing (max
+    # SETTLE_TIMEOUT s; give up early after SETTLE_QUIET s with no change at all).
+    SETTLE: bool = os.getenv("JARVIS_SETTLE", "1") == "1"
+    SETTLE_TIMEOUT: float = float(os.getenv("JARVIS_SETTLE_TIMEOUT", "2.0"))
+    SETTLE_QUIET: float = float(os.getenv("JARVIS_SETTLE_QUIET", "0.3"))
 
     # ── Gemini ────────────────────────────────────────────────
     GEMINI_MODEL: str = "gemini-2.0-flash"
