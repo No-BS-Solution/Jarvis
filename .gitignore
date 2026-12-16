@@ -37,4 +37,5 @@ backend/mcp_servers.json
 # Per-user runtime config (not code)
 backend/supabase_config.json
 skill_overrides.json
+routines.json
 custom_instructions.txt

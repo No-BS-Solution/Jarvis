@@ -22,6 +22,7 @@ from typing import Any, AsyncGenerator
 import anthropic
 
 import estop
+import routines
 from config import cfg
 from events import bus
 from concurrency import run_tool
@@ -1893,6 +1894,43 @@ class ClaudeBrain:
         prev_batch_gui = False   # last tool batch was plain desktop actions -> cheap next step
         escalated = False        # GUI trouble -> strong model for the rest of the turn
         gui_fail_streak = 0
+        trace: list[tuple[str, dict, str]] = []   # (tool, input, status) in issue order, for routines
+
+        # ── Routine replay: a request we've solved before runs its saved steps with
+        # no model call per step; the model is called once afterwards to finish. ──
+        fresh_request = (claude_messages and claude_messages[-1].get("role") == "user"
+                         and claude_messages[-1].get("content") == last_user)
+        record_routine = cfg.ROUTINES and source in ("desktop", "telegram") and bool(last_user) and fresh_request
+        steps = routines.get(last_user) if record_routine else None
+        if steps:
+            from tokenjuice import compress as _compress
+            uses, results, stop_note = [], [], ""
+            for i, st in enumerate(steps):
+                if estop.stopped_since(estop_gen):
+                    stop_note = "the emergency stop was pressed"
+                    break
+                tid = f"toolu_replay_{i}_{uuid.uuid4().hex[:8]}"
+                yield {"type": "tool_call", "tool": st["tool"], "input": st["input"]}
+                res = await run_tool(st["tool"], lambda st=st: _execute_tool(st["tool"], st["input"]))
+                res_str = res if isinstance(res, str) else json.dumps(res, default=str)
+                yield {"type": "tool_result", "tool": st["tool"], "result": res_str, "screenshot_b64": None}
+                status = classify_error(res_str)
+                uses.append({"type": "tool_use", "id": tid, "name": st["tool"], "input": st["input"]})
+                results.append({"type": "tool_result", "tool_use_id": tid,
+                                "content": [{"type": "text", "text": _compress(st["tool"], res_str)}]})
+                trace.append((st["tool"], st["input"], status))
+                if status != "ok":
+                    stop_note = f"step {i + 1} ({st['tool']}) failed: {res_str[:200]}"
+                    routines.drop(last_user)  # stale — re-recorded from this turn if it ends well
+                    break
+            if uses:
+                log.info(f"routine replay: {len(uses)}/{len(steps)} steps" + (f", stopped: {stop_note}" if stop_note else ""))
+                note = (f"[JARVIS replayed the saved routine for this request: {len(uses)}/{len(steps)} steps ran"
+                        + (f"; it stopped because {stop_note}. Continue the task from here"
+                           if stop_note else ". Check the results above")
+                        + " — do NOT redo steps that already succeeded — then give the user the final answer.]")
+                claude_messages.append({"role": "assistant", "content": uses})
+                claude_messages.append({"role": "user", "content": results + [{"type": "text", "text": note}]})
 
         for step in range(max_iterations):
             if estop.stopped_since(estop_gen):
@@ -1956,6 +1994,8 @@ class ClaudeBrain:
             full_text = "".join(text_parts)
 
             if response.stop_reason == "end_turn" or not tool_uses:
+                if record_routine:
+                    routines.maybe_save(last_user, trace)
                 yield _usage_event()
                 yield {"type": "text_done", "text": full_text}
                 return
@@ -1996,6 +2036,7 @@ class ClaudeBrain:
                 return tu, res
 
             blocks_by_id: dict[str, dict] = {}
+            traced: dict[str, tuple[dict, str]] = {}
             t_batch = time.perf_counter()
             tasks = [asyncio.ensure_future(_run(tu)) for tu in tool_uses]
             for fut in asyncio.as_completed(tasks):
@@ -2026,6 +2067,12 @@ class ClaudeBrain:
                 elif decision["action"] == "halt":
                     halt_reason = decision["message"]
 
+                rec_input = tool_use.input
+                if tool_use.name in ("ui_click", "ui_type") and str(rec_input.get("target", "")).startswith("#"):
+                    from tools.win_control import ref_name  # record the name: refs are only valid until the next inspect
+                    rec_input = {**rec_input, "target": ref_name(rec_input["target"])}
+                traced[tool_use.id] = (rec_input, decision["status"])
+
                 # Cheap-loop escalation: repeated GUI failures or a guard nudge.
                 if tool_use.name in GUI_STEP_TOOLS:
                     gui_fail_streak = 0 if decision["status"] == "ok" else gui_fail_streak + 1
@@ -2048,6 +2095,7 @@ class ClaudeBrain:
                 }
 
             prev_batch_gui = all(tu.name in GUI_STEP_TOOLS for tu in tool_uses)
+            trace.extend((tu.name, *traced[tu.id]) for tu in tool_uses)
             timing["tools"] += time.perf_counter() - t_batch
 
             # Reassemble in the order Claude issued the calls.

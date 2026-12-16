@@ -42,7 +42,8 @@ def classify_error(result_str: str) -> str:
         return NEEDS_USER
     if "not executed" in s or "declined" in s or "denied" in s:
         return DECLINED
-    if any(w in s for w in ("tool error", "failed", "could not", "couldn't", "unable", "unknown tool", "error:")):
+    if any(w in s for w in ("tool error", "failed", "could not", "couldn't", "unable", "unknown tool", "error:",
+                            "no control matching", "no open window matching")):
         return ERROR
     return OK
 
