@@ -516,12 +516,12 @@ TOOLS: list[dict] = [
     },
     {
         "name": "ui_click",
-        "description": "Click a control BY NAME in a native app window (UI Automation, no pixels). Use after ui_inspect.",
+        "description": "Click a control in a native app window (UI Automation, no pixels) by its #ref from the last ui_inspect (e.g. '#12' — exact, preferred) or by its name.",
         "input_schema": {
             "type": "object",
             "properties": {
                 "window": {"type": "string", "description": "Part of the app window title."},
-                "target": {"type": "string", "description": "The control's visible name/text to click."},
+                "target": {"type": "string", "description": "'#12' (a ref from ui_inspect) or the control's visible name/text."},
             },
             "required": ["target"],
         },
@@ -534,7 +534,7 @@ TOOLS: list[dict] = [
             "properties": {
                 "window": {"type": "string", "description": "Part of the app window title."},
                 "text": {"type": "string", "description": "Text to type."},
-                "target": {"type": "string", "description": "Optional field name to focus first."},
+                "target": {"type": "string", "description": "Optional field to focus first: '#ref' from ui_inspect or its name."},
             },
             "required": ["text"],
         },

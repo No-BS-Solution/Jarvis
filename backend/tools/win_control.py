@@ -96,37 +96,98 @@ def _ensure_foreground(win, timeout: float = 1.5) -> bool:
     return u.GetForegroundWindow() == hwnd
 
 
+def _top_windows() -> list[tuple[int, str]]:
+    """Visible titled top-level windows as (hwnd, title), via raw EnumWindows."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    out: list[tuple[int, str]] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _cb(hwnd, _):
+        if u.IsWindowVisible(hwnd):
+            n = u.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u.GetWindowTextW(hwnd, buf, n + 1)
+                out.append((hwnd, buf.value))
+        return True
+
+    u.EnumWindows(_cb, 0)
+    return out
+
+
+def _wrap(handle_or_element):
+    """pywinauto UIA wrapper around an hwnd or a raw IUIAutomationElement."""
+    from pywinauto.controls.uiawrapper import UIAWrapper
+    from pywinauto.uia_element_info import UIAElementInfo
+    return UIAWrapper(UIAElementInfo(handle_or_element))
+
+
 def _find_window(title: str):
     """Connect to the best-matching top-level window.
 
     Prefers the ACTIVE/foreground window (so a just-opened app wins over an
     older one with a longer title) — this is what a human would be looking at.
     """
-    d = _desktop()
     fg = _foreground_hwnd()
-
     if not title:
-        try:
-            return d.window(active_only=True)
-        except Exception:
-            pass
-
-    wins = [w for w in d.windows() if title.lower() in (w.window_text() or "").lower()]
+        if fg:
+            return _wrap(fg)
+        raise LookupError("No active window.")
+    wins = [(h, t) for h, t in _top_windows() if title.lower() in t.lower()]
     if not wins:
         raise LookupError(f"No open window matching '{title}'. Open the app first.")
+    # 1) the foreground window if it matches; 2) else the longest title (usually the real app)
+    for h, _ in wins:
+        if h == fg:
+            return _wrap(h)
+    return _wrap(max(wins, key=lambda w: len(w[1]))[0])
 
-    # 1) if the foreground window matches, use it (the one on top / just opened)
-    if fg is not None:
-        for w in wins:
-            try:
-                if w.handle == fg:
-                    return w
-            except Exception:
-                pass
 
-    # 2) otherwise prefer the longest visible title (usually the real app)
-    wins.sort(key=lambda w: len(w.window_text() or ""), reverse=True)
-    return wins[0]
+# Last ui_inspect result: ref number -> live UIA element, so ui_click/ui_type can
+# target "#12" exactly instead of re-searching by (possibly ambiguous) name.
+_refs: dict[int, object] = {}
+
+
+def _scan(win) -> list[tuple[str, str, object]]:
+    """All named, useful controls in `win` as (control_type, name, element).
+
+    One FindAllBuildCache call fetches every element's name + type in a single
+    cross-process round trip, instead of one round trip per property per element
+    (pywinauto's descendants()), which is what made ui_inspect take ~1s."""
+    from pywinauto.uia_defines import IUIA
+    iuia = IUIA()
+    cr = iuia.iuia.CreateCacheRequest()
+    cr.AddProperty(30005)  # UIA_NamePropertyId
+    cr.AddProperty(30003)  # UIA_ControlTypePropertyId
+    arr = win.element_info.element.FindAllBuildCache(4, iuia.iuia.ControlViewCondition, cr)  # 4 = Descendants
+    names = iuia.known_control_type_ids
+    out = []
+    for i in range(arr.Length):
+        e = arr.GetElement(i)
+        ctype = names.get(e.CachedControlType, "")
+        name = (e.CachedName or "").strip()
+        if ctype in _USEFUL and name:
+            out.append((ctype, name, e))
+    return out
+
+
+def _match(win, target: str, types=None):
+    """Element for '#12' (a ref from the last ui_inspect) or the best name match."""
+    t = (target or "").strip()
+    if t.startswith("#") and t[1:].isdigit():
+        return _refs.get(int(t[1:]))
+    t = t.lower()
+    best = None
+    for ctype, name, e in _scan(win):
+        if types and ctype not in types:
+            continue
+        if t == name.lower():
+            return e
+        if t in name.lower() and best is None:
+            best = e
+    return best
 
 
 def list_windows() -> str:
@@ -135,15 +196,9 @@ def list_windows() -> str:
     if not _IS_WIN:
         return "UI automation is Windows-only."
     try:
-        d = _desktop()
         seen, out = set(), []
-        for w in d.windows():
-            try:
-                if not w.is_visible():
-                    continue
-                title = (w.window_text() or "").strip()
-            except Exception:
-                continue
+        for _, title in _top_windows():
+            title = title.strip()
             if not title or title in seen:
                 continue
             seen.add(title)
@@ -183,21 +238,15 @@ def ui_inspect(window: str = "", limit: int = 60) -> str:
     try:
         win = _find_window(window)
         title = win.window_text()
-        out = [f"Controls in '{title}':"]
-        n = 0
-        for c in win.descendants():
-            try:
-                ctype = c.element_info.control_type
-                name = (c.window_text() or "").strip()
-            except Exception:
-                continue
-            if ctype in _USEFUL and name:
-                out.append(f"  [{ctype}] {name[:70]}")
-                n += 1
-                if n >= limit:
-                    out.append("  … (more)")
-                    break
-        if n == 0:
+        out = [f"Controls in '{title}' (target one by name or by its #ref):"]
+        _refs.clear()
+        controls = _scan(win)
+        for i, (ctype, name, e) in enumerate(controls[:limit], 1):
+            _refs[i] = e
+            out.append(f"  #{i} [{ctype}] {name[:70]}")
+        if len(controls) > limit:
+            out.append("  … (more)")
+        if not controls:
             out.append("  (no named controls found)")
         return "\n".join(out)
     except Exception as e:
@@ -205,29 +254,16 @@ def ui_inspect(window: str = "", limit: int = 60) -> str:
 
 
 def ui_click(window: str, target: str) -> str:
-    """Click the control whose name matches `target` (case-insensitive contains)."""
+    """Click a control by #ref (from ui_inspect) or by name (case-insensitive contains)."""
     if not _IS_WIN:
         return "UI automation is Windows-only."
     try:
         win = _find_window(window)
         _ensure_foreground(win)
-        t = target.lower()
-        best = None
-        for c in win.descendants():
-            try:
-                name = (c.window_text() or "").strip()
-                ctype = c.element_info.control_type
-            except Exception:
-                continue
-            if not name or ctype not in _USEFUL:
-                continue
-            if t == name.lower():
-                best = c
-                break
-            if t in name.lower() and best is None:
-                best = c
-        if best is None:
+        e = _match(win, target)
+        if e is None:
             return f"No control matching '{target}'. Call ui_inspect to see available controls."
+        best = _wrap(e)
         # Prefer UIA invoke(): it activates the control WITHOUT moving the mouse or
         # requiring strict foreground, so it won't trigger focus-loss auto-hide.
         # Fall back to a real mouse click for controls that don't support Invoke.
@@ -250,20 +286,9 @@ def ui_type(window: str, text: str, target: str = "") -> str:
         win = _find_window(window)
         _ensure_foreground(win)
         if target:
-            t = target.lower()
-            field = None
-            for c in win.descendants():
-                try:
-                    name = (c.window_text() or "").strip()
-                    ctype = c.element_info.control_type
-                except Exception:
-                    continue
-                if ctype in ("Edit", "Document", "ComboBox") and (t in name.lower() or not name):
-                    field = c
-                    if t in name.lower():
-                        break
+            field = _match(win, target, types={"Edit", "Document", "ComboBox"})
             if field is not None:
-                field.set_focus()
+                _wrap(field).set_focus()
         from pywinauto.keyboard import send_keys
         # escape braces/special chars for send_keys
         safe = text.replace("{", "{{").replace("}", "}}").replace("+", "{+}").replace("^", "{^}").replace("%", "{%}").replace("~", "{~}").replace("(", "{(}").replace(")", "{)}")
