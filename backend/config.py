@@ -95,6 +95,10 @@ class Config:
     # Who answers "where is this element?" for the vision fallbacks: gemini | claude
     # (claude uses router.pick("vision"); override with CLAUDE_MODEL_VISION).
     VISION_PROVIDER: str = os.getenv("JARVIS_VISION_PROVIDER", "gemini").lower()
+    # Keep per-step context small: drop the agenda/email playbooks from the system
+    # prompt unless the conversation is about the day/calendar/email, and replace
+    # stale screen-state tool output (old ui_inspect lists…) with a stub.
+    LEAN_CONTEXT: bool = os.getenv("JARVIS_LEAN_CONTEXT", "1") == "1"
     # Record a request's safe tool sequence and replay it next time without a
     # model call per step (routines.py).
     ROUTINES: bool = os.getenv("JARVIS_ROUTINES", "1") == "1"
