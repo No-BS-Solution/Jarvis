@@ -28,6 +28,7 @@ _TIERS = {
     "chat": SONNET,        # conversational
     "vision": SONNET,      # screen understanding (vision-capable)
     "coding": SONNET,
+    "gui_step": HAIKU,     # one simple desktop step (click/type/screenshot) in a GUI loop
     "fast": HAIKU,         # quick, low-stakes
     "classify": HAIKU,     # routing / labelling
     "summarize": HAIKU,    # summaries / hand-backs

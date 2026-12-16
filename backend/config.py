@@ -84,6 +84,12 @@ class Config:
     SETTLE: bool = os.getenv("JARVIS_SETTLE", "1") == "1"
     SETTLE_TIMEOUT: float = float(os.getenv("JARVIS_SETTLE_TIMEOUT", "2.0"))
     SETTLE_QUIET: float = float(os.getenv("JARVIS_SETTLE_QUIET", "0.3"))
+    # Cheap GUI loop: after a batch of plain desktop actions, the next step runs on
+    # router.pick("gui_step") (Haiku; override CLAUDE_MODEL_GUI_STEP). Escalate to
+    # router.pick("agentic") (override CLAUDE_MODEL_AGENTIC) for the rest of the turn
+    # after GUI_ESCALATE_AFTER consecutive failed GUI actions or a ToolGuard nudge.
+    GUI_FAST_LOOP: bool = os.getenv("JARVIS_GUI_FAST_LOOP", "1") == "1"
+    GUI_ESCALATE_AFTER: int = int(os.getenv("JARVIS_GUI_ESCALATE_AFTER", "2"))
 
     # ── Gemini ────────────────────────────────────────────────
     GEMINI_MODEL: str = "gemini-2.0-flash"
