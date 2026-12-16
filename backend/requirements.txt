@@ -21,6 +21,8 @@ aiofiles==24.1.0
 
 # Tools
 mss==9.0.2
+# Optional, Windows: faster screen capture (DXGI). Used automatically when installed.
+# dxcam>=0.0.5
 Pillow>=11.1.0
 pyautogui==0.9.54
 playwright>=1.49.1

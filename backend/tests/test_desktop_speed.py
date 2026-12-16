@@ -2,9 +2,11 @@
 
 import pyautogui
 import pyperclip
+import pytest
+from PIL import Image
 
 from config import cfg
-from tools import human_mouse
+from tools import capture, desktop, human_mouse
 
 
 class _Rec:
@@ -50,3 +52,30 @@ def test_scroll_direction_and_units(monkeypatch):
     human_mouse.human_scroll(0, 0, 3, "down")
     ups, downs = rec.calls[0][1][0], rec.calls[1][1][0]
     assert ups > 0 > downs  # pyautogui: positive scrolls up
+
+
+@pytest.mark.parametrize("phys,logical,aware", [
+    ((2400, 1350), (1920, 1080), True),    # 125%, DPI-aware: pyautogui sees physical px
+    ((2400, 1350), (1920, 1080), False),   # 125%, unaware: pyautogui sees logical px
+    ((2880, 1620), (1920, 1080), True),    # 150%
+    ((2880, 1620), (1920, 1080), False),
+    ((1920, 1080), (1920, 1080), True),    # 100%
+])
+def test_click_mapping_at_display_scaling(monkeypatch, phys, logical, aware):
+    monkeypatch.setattr(capture, "grab", lambda: (Image.new("RGB", phys), 0, 0))
+    monkeypatch.setattr(pyautogui, "size", lambda: phys if aware else logical)
+    b64, w, h = desktop._capture_scaled()
+    assert max(w, h) == cfg.SHOT_MAX_SIDE and capture.media_type(b64) == "image/jpeg"
+    target = phys if aware else logical
+    # centre of the image the model saw → centre of the screen pyautogui clicks on
+    assert desktop._to_screen(w // 2, h // 2) == (target[0] // 2, target[1] // 2)
+    # bottom-right pixel stays on screen
+    sx, sy = desktop._to_screen(w - 1, h - 1)
+    assert target[0] - 3 <= sx < target[0] and target[1] - 3 <= sy < target[1]
+
+
+def test_media_type_sniffing():
+    jpg = capture.encode(Image.new("RGB", (8, 8)))
+    assert capture.media_type(jpg) == "image/jpeg"
+    assert capture.media_type(capture.to_b64(jpg)) == "image/jpeg"
+    assert capture.media_type("iVBORw0KGgo") == "image/png"

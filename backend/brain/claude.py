@@ -23,6 +23,7 @@ from events import bus
 from concurrency import run_tool
 from brain import router
 from brain.harness import ToolGuard, classify_error
+from tools import capture
 from tools.desktop import DESKTOP_TOOLS, DESKTOP_TOOL_NAMES, execute_desktop_tool
 
 _OS = platform.system()  # 'Windows' | 'Darwin' | 'Linux'
@@ -45,7 +46,7 @@ log = logging.getLogger("jarvis.brain")
 TOOLS: list[dict] = [
     {
         "name": "take_screenshot",
-        "description": "Capture the current screen. Returns a base64-encoded PNG image. Use this when you need to see what's on the user's screen.",
+        "description": "Capture the current screen. Returns a base64-encoded image. Use this when you need to see what's on the user's screen.",
         "input_schema": {"type": "object", "properties": {}},
     },
     {
@@ -1826,7 +1827,7 @@ class ClaudeBrain:
                 if screenshot_b64:
                     content.append({
                         "type": "image",
-                        "source": {"type": "base64", "media_type": "image/png", "data": screenshot_b64},
+                        "source": {"type": "base64", "media_type": capture.media_type(screenshot_b64), "data": screenshot_b64},
                     })
                 blocks_by_id[tool_use.id] = {
                     "type": "tool_result",

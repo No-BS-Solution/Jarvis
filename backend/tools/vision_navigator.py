@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import logging
 import json
-import base64
-import io
 import asyncio
 from PIL import Image
 
@@ -17,6 +15,7 @@ import cv2
 from google import genai
 from google.genai import types
 
+from tools import capture
 from tools.screen_vision import capture_screen, get_screen_scale
 from tools.human_mouse import human_click
 from config import cfg
@@ -61,9 +60,7 @@ async def vision_navigate(instruction: str) -> bool:
         scale = max_dim / max(w, h)
         pil_img = pil_img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
         
-    buf = io.BytesIO()
-    pil_img.save(buf, format="PNG", optimize=True)
-    b64_data = base64.b64encode(buf.getvalue()).decode("utf-8")
+    img_bytes = capture.encode(pil_img)
     
     client = genai.Client(api_key=cfg.GEMINI_API_KEY)
     prompt = VISION_PROMPT.format(instruction=instruction)
@@ -73,7 +70,7 @@ async def vision_navigate(instruction: str) -> bool:
             role="user",
             parts=[
                 types.Part.from_text(text=prompt),
-                types.Part.from_bytes(data=buf.getvalue(), mime_type="image/png")
+                types.Part.from_bytes(data=img_bytes, mime_type=capture.media_type(img_bytes))
             ]
         )
     ]

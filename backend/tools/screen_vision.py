@@ -7,8 +7,6 @@ Fast, instant, and free. Falls back to Gemini Vision if needed.
 
 from __future__ import annotations
 
-import base64
-import io
 import json
 import logging
 from pathlib import Path
@@ -17,6 +15,8 @@ import cv2
 import mss
 import numpy as np
 from PIL import Image
+
+from tools import capture  # sets DPI awareness before anything imports pyautogui
 
 try:
     import pytesseract
@@ -31,20 +31,14 @@ log = logging.getLogger("jarvis.screen_vision")
 
 def capture_screen() -> np.ndarray:
     """Capture the full primary screen as an OpenCV BGR image."""
-    with mss.mss() as sct:
-        monitor = sct.monitors[1]  # primary monitor
-        screenshot = sct.grab(monitor)
-        # Convert to numpy array (BGRA)
-        img = np.array(screenshot)
-        # Convert BGRA to BGR
-        return cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+    img, _, _ = capture.grab()
+    return cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
 
 def get_screen_scale() -> float:
-    """Returns the scale factor between physical pixels and logical coordinates."""
-    with mss.mss() as sct:
-        monitor = sct.monitors[1]
-        screenshot = sct.grab(monitor)
-        return screenshot.size.width / monitor["width"]
+    """Capture pixels per pyautogui pixel (1.0 when DPI-aware; 1.25/1.5 if pyautogui is
+    left DPI-unaware on a scaled display). Divide capture coords by this before clicking."""
+    import pyautogui
+    return capture.frame_size()[0] / pyautogui.size()[0]
 
 
 def capture_region(x: int, y: int, w: int, h: int) -> np.ndarray:
@@ -284,10 +278,8 @@ async def find_by_ai_vision(description: str) -> tuple[int, int] | None:
         scale = max_dim / max(w, h)
         pil_img = pil_img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
         
-    buf = io.BytesIO()
-    pil_img.save(buf, format="PNG", optimize=True)
-    b64_data = base64.b64encode(buf.getvalue()).decode("utf-8")
-    
+    img_bytes = capture.encode(pil_img)
+
     client = genai.Client(api_key=cfg.GEMINI_API_KEY)
     
     prompt = (
@@ -305,7 +297,7 @@ async def find_by_ai_vision(description: str) -> tuple[int, int] | None:
             role="user",
             parts=[
                 types.Part.from_text(text=prompt),
-                types.Part.from_bytes(data=buf.getvalue(), mime_type="image/png")
+                types.Part.from_bytes(data=img_bytes, mime_type=capture.media_type(img_bytes))
             ]
         )
     ]
