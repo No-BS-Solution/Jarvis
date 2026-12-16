@@ -32,8 +32,9 @@ async def test_gui_steps_go_cheap_then_escalate(monkeypatch):
         return "Desktop tool error: could not click"
     monkeypatch.setattr(claude, "_execute_tool", failing_click)
 
-    await _drive(brain)
-    base = router.choose("open youtube and play lofi", "desktop")
+    prompt = "click the third result in that list for me"   # not a simple one-shot command
+    await _drive(brain, prompt)
+    base = router.choose(prompt, "desktop")
     # 1st step: the turn's model; 2nd: cheap after a GUI batch; 2 failures -> escalated
     assert seen[0] == base
     assert seen[1] == router.pick("gui_step")
@@ -106,3 +107,19 @@ async def test_tools_and_system_carry_cache_breakpoints(monkeypatch):
     assert sent["tools"][-1]["cache_control"] == {"type": "ephemeral"}
     assert sent["system"][0]["cache_control"] == {"type": "ephemeral"}
     assert "cache_control" not in claude.TOOLS[-1]  # the shared list is not mutated
+
+
+async def test_simple_command_starts_on_cheap_model(monkeypatch):
+    monkeypatch.setattr(cfg, "GUI_FAST_LOOP", True)
+    brain = make_brain([FakeResponse([text("ok")], "end_turn")])
+    seen = _models_used(brain)
+    await _drive(brain, "play lofi hip hop on youtube")
+    assert seen == [router.pick("gui_step")]
+
+
+def test_looks_simple_gui():
+    assert router.looks_simple_gui("open spotify")
+    assert router.looks_simple_gui("Play Bajaga on YouTube")
+    assert not router.looks_simple_gui("open outlook and reply to Ana")
+    assert not router.looks_simple_gui("start my day")
+    assert not router.looks_simple_gui("what's the weather")

@@ -134,17 +134,21 @@ def changed(a: np.ndarray | None, b: np.ndarray) -> bool:
 
 
 async def wait_until_stable(before: np.ndarray | None, timeout: float | None = None,
-                            interval: float = 0.05) -> tuple[float, str]:
+                            interval: float = 0.05, interrupt=None) -> tuple[float, str]:
     """Wait after an action until the screen stops changing, instead of a fixed sleep.
 
     `before` is a thumb() taken just before the action. Returns as soon as a change
     has happened and then held still for two polls, or when nothing has changed for
-    SETTLE_QUIET seconds (the action had no visible effect). → (seconds, outcome)."""
+    SETTLE_QUIET seconds (the action had no visible effect). If `interrupt()` turns
+    true (the model already chained the next action), stop waiting: it didn't
+    need to see this screen. → (seconds, outcome)."""
     timeout = cfg.SETTLE_TIMEOUT if timeout is None else timeout
     t0 = time.monotonic()
     prev, moved, still = before, False, 0
     while (elapsed := time.monotonic() - t0) < timeout:
         await asyncio.sleep(interval)
+        if interrupt and interrupt():
+            return time.monotonic() - t0, "not awaited (next chained action queued)"
         cur = thumb()
         if changed(prev, cur):
             moved, still = True, 0

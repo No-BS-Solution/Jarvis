@@ -275,7 +275,8 @@ async def execute_desktop_tool(name: str, inputs: dict) -> str | dict:
         act_ms = (time.perf_counter() - t0) * 1000
         settle = ""
         if before is not None and not msg.startswith("Unknown"):
-            secs, outcome = await capture.wait_until_stable(before)
+            from concurrency import desktop_waiters  # lazy: concurrency imports this module
+            secs, outcome = await capture.wait_until_stable(before, interrupt=lambda: desktop_waiters() > 0)
             msg += f" — screen {outcome} ({secs:.2f}s)"
             settle = f" settle={secs * 1000:.0f}ms ({outcome})"
         log.info(f"⏱ {name} action={act_ms:.0f}ms{settle}")

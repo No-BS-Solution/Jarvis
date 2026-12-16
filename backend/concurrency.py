@@ -93,6 +93,15 @@ EXCLUSIVE_TOOLS: set[str] = set(DESKTOP_TOOL_NAMES) | {
 }
 
 
+# Desktop actions currently waiting for the lock, per target.
+_waiting: dict[str, int] = {}
+
+
+def desktop_waiters(target: str = DEFAULT_TARGET) -> int:
+    """How many desktop actions are queued behind the one running (a chained follow-up)."""
+    return _waiting.get(target, 0)
+
+
 def is_exclusive(tool_name: str) -> bool:
     """True if the tool must run alone on the desktop lane."""
     return tool_name in EXCLUSIVE_TOOLS
@@ -115,7 +124,14 @@ async def run_tool(
     """
     desktop_lock, api_semaphore = _lane_primitives(target)
     if is_exclusive(tool_name):
-        async with desktop_lock:
+        _waiting[target] = _waiting.get(target, 0) + 1
+        try:
+            await desktop_lock.acquire()
+        finally:
+            _waiting[target] -= 1
+        try:
             return await coro_factory()
+        finally:
+            desktop_lock.release()
     async with api_semaphore:
         return await coro_factory()
