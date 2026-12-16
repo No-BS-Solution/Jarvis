@@ -1,5 +1,8 @@
 """Fast desktop control: input mode, capture/mapping, settle, routing, safety."""
 
+import asyncio
+
+import numpy as np
 import pyautogui
 import pyperclip
 import pytest
@@ -79,3 +82,46 @@ def test_media_type_sniffing():
     assert capture.media_type(jpg) == "image/jpeg"
     assert capture.media_type(capture.to_b64(jpg)) == "image/jpeg"
     assert capture.media_type("iVBORw0KGgo") == "image/png"
+
+
+def _feed_thumbs(monkeypatch, frames):
+    it = iter(frames)
+    last = {}
+
+    def fake():
+        last["f"] = next(it, last.get("f"))
+        return last["f"]
+    monkeypatch.setattr(capture, "thumb", fake)
+
+
+def test_settle_returns_once_screen_stops_changing(monkeypatch):
+    a, b = np.zeros((10, 10), np.int16), np.full((10, 10), 200, np.int16)
+    _feed_thumbs(monkeypatch, [b, b, b])  # changed on the first poll, then held still
+    secs, outcome = asyncio.run(capture.wait_until_stable(a, timeout=2, interval=0.01))
+    assert outcome == "settled" and secs < 0.5
+
+
+def test_settle_gives_up_early_when_nothing_changes(monkeypatch):
+    monkeypatch.setattr(cfg, "SETTLE_QUIET", 0.05)
+    a = np.zeros((10, 10), np.int16)
+    _feed_thumbs(monkeypatch, [a])
+    secs, outcome = asyncio.run(capture.wait_until_stable(a, timeout=2, interval=0.01))
+    assert outcome == "no visible change" and secs < 0.5
+
+
+def test_identical_screenshot_comes_back_as_text(monkeypatch):
+    monkeypatch.setattr(capture, "grab", lambda: (Image.new("RGB", (1920, 1080), "white"), 0, 0))
+    monkeypatch.setattr(pyautogui, "size", lambda: (1920, 1080))
+
+    async def turn():
+        desktop.new_turn()
+        first = await desktop.execute_desktop_tool("get_screen_state", {})
+        second = await desktop.execute_desktop_tool("get_screen_state", {})
+        desktop.forget_last_shot()
+        third = await desktop.execute_desktop_tool("get_screen_state", {})
+        return first, second, third
+
+    first, second, third = asyncio.run(turn())
+    assert "screenshot_b64" in first
+    assert isinstance(second, str) and "No visible change" in second
+    assert "screenshot_b64" in third

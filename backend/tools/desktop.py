@@ -15,7 +15,9 @@ Windows with display scaling those differ again. We handle this by:
 
 from __future__ import annotations
 
+import hashlib
 import logging
+from contextvars import ContextVar
 
 from tools import capture  # sets DPI awareness — must import before pyautogui
 
@@ -145,12 +147,37 @@ def _to_screen(x, y) -> tuple[int, int]:
     return (_off_x + round(rx * _scale_x), _off_y + round(ry * _scale_y))
 
 
+# Per chat turn: hash of the last screenshot the model was SENT, so an identical
+# re-capture comes back as text instead of another image. None = not in a chat
+# turn (workers), which disables the shortcut.
+_last_shot: ContextVar[dict | None] = ContextVar("jarvis_last_shot", default=None)
+
+
+def new_turn() -> None:
+    """Start of a chat turn: the model has seen no screenshot yet."""
+    _last_shot.set({})
+
+
+def forget_last_shot() -> None:
+    """A different image (e.g. take_screenshot) is now the model's latest view."""
+    state = _last_shot.get()
+    if state is not None:
+        state.clear()
+
+
 async def execute_desktop_tool(name: str, inputs: dict) -> str | dict:
     if name == "get_screen_state":
         if not _PYAUTOGUI_OK:
             return "Desktop capture unavailable (no display?)."
         try:
             b64, w, h = _capture_scaled()
+            state = _last_shot.get()
+            digest = hashlib.blake2b(b64.encode("ascii"), digest_size=16).digest()
+            if state is not None and state.get("digest") == digest:
+                return ("No visible change since your last screenshot — it is still exactly the same "
+                        f"{w}x{h}px image, so act on that one.")
+            if state is not None:
+                state["digest"] = digest
             return {
                 "text": f"Screen captured. The image is {w}x{h}px — give click/scroll coordinates within this image.",
                 "screenshot_b64": b64,
@@ -163,42 +190,50 @@ async def execute_desktop_tool(name: str, inputs: dict) -> str | dict:
         return "Desktop control unavailable: pyautogui failed to load (no display?)."
 
     try:
-        if name == "click":
-            sx, sy = _to_screen(inputs.get("x"), inputs.get("y"))
-            btn = inputs.get("button", "left")
-            if btn == "double":
-                pyautogui.doubleClick(sx, sy)
-            elif btn == "right":
-                pyautogui.rightClick(sx, sy)
-            else:
-                pyautogui.click(sx, sy)
-            return f"Clicked screen ({sx}, {sy}) with {btn} button"
-
-        if name == "type_text":
-            if inputs.get("clear_first"):
-                pyautogui.hotkey("ctrl", "a")
-            text = inputs["text"]
-            if cfg.FAST_INPUT:
-                from tools.human_mouse import paste_text
-                paste_text(text)
-            else:
-                pyautogui.write(text, interval=0.03)
-            preview = text[:50] + ("…" if len(text) > 50 else "")
-            return f"Typed: {preview}"
-
-        if name == "hotkey":
-            keys = inputs["keys"]
-            pyautogui.hotkey(*keys)
-            return f"Pressed: {' + '.join(keys)}"
-
-        if name == "scroll":
-            sx, sy = _to_screen(inputs.get("x"), inputs.get("y"))
-            clicks = int(inputs.get("clicks", -3))
-            pyautogui.scroll(clicks * 120, x=sx, y=sy)
-            return f"Scrolled {clicks} at ({sx}, {sy})"
-
-        return f"Unknown desktop tool: {name}"
-
+        before = capture.thumb() if cfg.SETTLE else None
+        msg = _act(name, inputs)
+        if before is not None and not msg.startswith("Unknown"):
+            secs, outcome = await capture.wait_until_stable(before)
+            msg += f" — screen {outcome} ({secs:.2f}s)"
+        return msg
     except Exception as e:
         log.error(f"Desktop tool '{name}' failed: {e}")
         return f"Desktop tool error: {e}"
+
+
+def _act(name: str, inputs: dict) -> str:
+    if name == "click":
+        sx, sy = _to_screen(inputs.get("x"), inputs.get("y"))
+        btn = inputs.get("button", "left")
+        if btn == "double":
+            pyautogui.doubleClick(sx, sy)
+        elif btn == "right":
+            pyautogui.rightClick(sx, sy)
+        else:
+            pyautogui.click(sx, sy)
+        return f"Clicked screen ({sx}, {sy}) with {btn} button"
+
+    if name == "type_text":
+        if inputs.get("clear_first"):
+            pyautogui.hotkey("ctrl", "a")
+        text = inputs["text"]
+        if cfg.FAST_INPUT:
+            from tools.human_mouse import paste_text
+            paste_text(text)
+        else:
+            pyautogui.write(text, interval=0.03)
+        preview = text[:50] + ("…" if len(text) > 50 else "")
+        return f"Typed: {preview}"
+
+    if name == "hotkey":
+        keys = inputs["keys"]
+        pyautogui.hotkey(*keys)
+        return f"Pressed: {' + '.join(keys)}"
+
+    if name == "scroll":
+        sx, sy = _to_screen(inputs.get("x"), inputs.get("y"))
+        clicks = int(inputs.get("clicks", -3))
+        pyautogui.scroll(clicks * 120, x=sx, y=sy)
+        return f"Scrolled {clicks} at ({sx}, {sy})"
+
+    return f"Unknown desktop tool: {name}"

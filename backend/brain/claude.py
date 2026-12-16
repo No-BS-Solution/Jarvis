@@ -24,6 +24,7 @@ from concurrency import run_tool
 from brain import router
 from brain.harness import ToolGuard, classify_error
 from tools import capture
+from tools import desktop
 from tools.desktop import DESKTOP_TOOLS, DESKTOP_TOOL_NAMES, execute_desktop_tool
 
 _OS = platform.system()  # 'Windows' | 'Darwin' | 'Linux'
@@ -1299,6 +1300,7 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
             if isinstance(result, list) and result:
                 b64_data = result[0].get("source", {}).get("data", "")
                 if b64_data:
+                    desktop.forget_last_shot()
                     return {"text": "Screenshot captured.", "screenshot_b64": b64_data}
             return "Failed to capture screenshot."
 
@@ -1608,6 +1610,7 @@ class ClaudeBrain:
         _browser_step_callback = on_browser_step
 
         claude_messages = _convert_messages(messages)
+        desktop.new_turn()  # screenshots from earlier turns aren't in claude_messages
         # GUI tasks need many ui_inspect→ui_click→verify cycles; multi-app
         # routines (start-my-day: 2 Teams accounts + calendar + chats + email +
         # HRM) legitimately run long. Env-overridable.
