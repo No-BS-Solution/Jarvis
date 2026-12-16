@@ -32,6 +32,25 @@ _OS = platform.system()  # 'Windows' | 'Darwin' | 'Linux'
 # Tools that can send, delete, or otherwise do something irreversible. These are
 # HARD-GATED: they cannot run until the user approves in the UI.
 SENSITIVE_TOOLS = {"send_telegram_message", "run_terminal_command"}
+
+# Plain desktop actions whose follow-up step is simple enough for the cheap
+# gui_step model. ui_inspect is left out on purpose: reading a control list and
+# deciding what it means goes back to the main model.
+GUI_STEP_TOOLS = {
+    "click", "type_text", "hotkey", "scroll", "get_screen_state", "take_screenshot",
+    "press_key", "wait_seconds", "ui_focus", "ui_click", "ui_type", "open_application",
+    "list_windows", "human_scroll", "human_right_click", "smart_click",
+}
+
+
+def _pick_step_model(base: str, prev_batch_gui: bool, escalated: bool) -> str:
+    """Model for the next loop iteration: escalated -> agentic for the rest of the
+    turn; right after a pure-GUI batch -> the cheap gui_step model; else the turn's model."""
+    if escalated:
+        return router.pick("agentic")
+    if cfg.GUI_FAST_LOOP and prev_batch_gui:
+        return router.pick("gui_step")
+    return base
 from preferences import get_preferences_for_prompt, get_preferences
 from user_profile import (
     get_profile_for_prompt,
@@ -1622,6 +1641,7 @@ class ClaudeBrain:
                           if m.get("role") == "user" and isinstance(m.get("content"), str)), "") or ""
         model = router.choose(last_user, source)   # cheap by default, strong only when needed
         turn_tokens = {"in": 0, "out": 0, "cache_read": 0, "cache_write": 0}
+        turn_cost = 0.0
         MAX_TURN_TOKENS = int(os.getenv("JARVIS_TURN_TOKEN_CAP", "150000"))
         # Multi-app routines (e.g. start-my-day: two Teams accounts + calendar +
         # chats + HRM) legitimately need more than a handful of last-resort shots.
@@ -1630,12 +1650,16 @@ class ClaudeBrain:
         MAX_SHOTS = int(os.getenv("JARVIS_MAX_SCREENSHOTS", "22"))
         screenshot_count = 0
 
-        def _account(usage):
+        def _account(usage, used_model):
+            nonlocal turn_cost
             try:
+                cr = getattr(usage, "cache_read_input_tokens", 0) or 0
+                cw = getattr(usage, "cache_creation_input_tokens", 0) or 0
                 turn_tokens["in"] += usage.input_tokens
                 turn_tokens["out"] += usage.output_tokens
-                turn_tokens["cache_read"] += getattr(usage, "cache_read_input_tokens", 0) or 0
-                turn_tokens["cache_write"] += getattr(usage, "cache_creation_input_tokens", 0) or 0
+                turn_tokens["cache_read"] += cr
+                turn_tokens["cache_write"] += cw
+                turn_cost += router.estimate_cost(used_model, usage.input_tokens, usage.output_tokens, cr, cw)
             except Exception:
                 pass
 
@@ -1643,9 +1667,7 @@ class ClaudeBrain:
             return {"type": "usage", "model": model,
                     "input": turn_tokens["in"], "output": turn_tokens["out"],
                     "cache_read": turn_tokens["cache_read"],
-                    "cost_usd": router.estimate_cost(
-                        model, turn_tokens["in"], turn_tokens["out"],
-                        turn_tokens["cache_read"], turn_tokens["cache_write"])}
+                    "cost_usd": round(turn_cost, 4)}
 
         # Live date/time so JARVIS can resolve anything time-relative ("today",
         # "tomorrow", "next Thursday", deadlines, when to schedule a reminder).
@@ -1715,8 +1737,11 @@ class ClaudeBrain:
 
         guard = ToolGuard()   # no-progress circuit breaker for this turn
         halt_reason = ""
+        prev_batch_gui = False   # last tool batch was plain desktop actions -> cheap next step
+        escalated = False        # GUI trouble -> strong model for the rest of the turn
+        gui_fail_streak = 0
 
-        for _ in range(max_iterations):
+        for step in range(max_iterations):
             # Per-run token budget — stop before another expensive call.
             if turn_tokens["in"] + turn_tokens["out"] > MAX_TURN_TOKENS:
                 halt_reason = f"token budget reached (~{turn_tokens['in'] + turn_tokens['out']} tokens)"
@@ -1733,10 +1758,13 @@ class ClaudeBrain:
             # instead of paying full input for the whole history every time.
             _apply_message_cache(claude_messages)
 
+            step_model = _pick_step_model(model, prev_batch_gui, escalated)
+            log.info(f"step {step}: model={step_model}")
+
             # Stream tokens so the UI types the answer out cinematically.
             try:
                 async with self.client.messages.stream(
-                    model=model,
+                    model=step_model,
                     max_tokens=cfg.CLAUDE_MAX_TOKENS,
                     system=system_for_call,
                     tools=active_tools,
@@ -1749,7 +1777,7 @@ class ClaudeBrain:
             except Exception:
                 # Fallback to non-streaming if streaming isn't available.
                 response = await self.client.messages.create(
-                    model=model, max_tokens=cfg.CLAUDE_MAX_TOKENS,
+                    model=step_model, max_tokens=cfg.CLAUDE_MAX_TOKENS,
                     system=system_for_call, tools=active_tools, messages=claude_messages,
                 )
                 for block in response.content:
@@ -1758,7 +1786,7 @@ class ClaudeBrain:
                         yield {"type": "text_delta", "text": block.text}
 
             # Account tokens (incl. cache reads/writes) for the budget + cost display.
-            _account(getattr(response, "usage", None))
+            _account(getattr(response, "usage", None), step_model)
 
             for block in response.content:
                 if block.type == "tool_use":
@@ -1826,6 +1854,15 @@ class ClaudeBrain:
                 elif decision["action"] == "halt":
                     halt_reason = decision["message"]
 
+                # Cheap-loop escalation: repeated GUI failures or a guard nudge.
+                if tool_use.name in GUI_STEP_TOOLS:
+                    gui_fail_streak = 0 if decision["status"] == "ok" else gui_fail_streak + 1
+                if not escalated and (decision["action"] == "nudge"
+                                      or gui_fail_streak >= cfg.GUI_ESCALATE_AFTER):
+                    escalated = True
+                    why = "a ToolGuard nudge" if decision["action"] == "nudge" else f"{gui_fail_streak} GUI failures"
+                    log.info(f"escalating to {router.pick('agentic')} after {why}")
+
                 content: list[dict] = [{"type": "text", "text": result_str}]
                 if screenshot_b64:
                     content.append({
@@ -1837,6 +1874,8 @@ class ClaudeBrain:
                     "tool_use_id": tool_use.id,
                     "content": content,
                 }
+
+            prev_batch_gui = all(tu.name in GUI_STEP_TOOLS for tu in tool_uses)
 
             # Reassemble in the order Claude issued the calls.
             tool_results = [blocks_by_id[tu.id] for tu in tool_uses]
@@ -1861,7 +1900,7 @@ class ClaudeBrain:
             resp = await self.client.messages.create(
                 model=router.pick("summarize"), max_tokens=600, system=system_for_call, messages=claude_messages,
             )
-            _account(getattr(resp, "usage", None))
+            _account(getattr(resp, "usage", None), router.pick("summarize"))
             handoff = "".join(b.text for b in resp.content if b.type == "text").strip()
         except Exception:
             handoff = ""
