@@ -57,3 +57,52 @@ async def test_non_gui_batch_stays_on_turn_model(monkeypatch):
 async def test_fast_loop_off(monkeypatch):
     monkeypatch.setattr(cfg, "GUI_FAST_LOOP", False)
     assert claude._pick_step_model("base", prev_batch_gui=True, escalated=False) == "base"
+
+
+async def test_chained_gui_actions_run_in_issued_order(monkeypatch):
+    import asyncio
+    order = []
+
+    async def fake(name, inp):
+        await asyncio.sleep(0.01 if name == "click" else 0)  # first one is slowest: order must still hold
+        order.append(name)
+        return "ok"
+    monkeypatch.setattr(claude, "_execute_tool", fake)
+    brain = make_brain([
+        FakeResponse([tool_use("click", {"x": 1, "y": 1}, "a"), tool_use("type_text", {"text": "q"}, "b"),
+                      tool_use("hotkey", {"keys": ["enter"]}, "c")], "tool_use"),
+        FakeResponse([text("done")], "end_turn")])
+    await _drive(brain)
+    assert order == ["click", "type_text", "hotkey"]
+
+
+async def test_nothing_runs_after_request_approval_in_same_batch(monkeypatch):
+    ran = []
+
+    async def fake(name, inp):
+        ran.append(name)
+        return "DENIED — do NOT perform this action." if name == "request_approval" else "ok"
+    monkeypatch.setattr(claude, "_execute_tool", fake)
+    brain = make_brain([
+        FakeResponse([tool_use("request_approval", {"action": "Send", "detail": "x"}, "r"),
+                      tool_use("ui_click", {"target": "Send"}, "s")], "tool_use"),
+        FakeResponse([text("ok, not sent")], "end_turn")])
+    events = await _drive(brain)
+    assert ran == ["request_approval"]
+    skipped = [e for e in events if e["type"] == "tool_result" and e["tool"] == "ui_click"]
+    assert "Not executed" in skipped[0]["result"]
+
+
+async def test_tools_and_system_carry_cache_breakpoints(monkeypatch):
+    brain = make_brain([FakeResponse([text("hi")], "end_turn")])
+    sent = {}
+    orig = brain.client.messages.create
+
+    async def create(**kw):
+        sent.update(kw)
+        return await orig(**kw)
+    brain.client.messages.create = create
+    await _drive(brain, "hello")
+    assert sent["tools"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert sent["system"][0]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in claude.TOOLS[-1]  # the shared list is not mutated

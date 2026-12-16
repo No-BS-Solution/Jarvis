@@ -886,9 +886,15 @@ def _build_system_prompt() -> str:
         f"other (e.g. 'check my email AND find where to buy an MX2 in Ljubljana'), issue ALL the independent tool "
         f"calls TOGETHER in the same turn — JARVIS runs API/text lookups (read_emails, web_search, read_meetings, "
         f"get_weather, read_file…) in parallel and merges the results, so it's much faster. Only sequence tool calls "
-        f"when one genuinely needs another's output first. EXCEPTION: never batch desktop/GUI control actions "
-        f"(click, type_text, ui_click, open_application, browser_agent…) — those drive the one physical screen and "
-        f"must happen one at a time, in order.\n\n"
+        f"when one genuinely needs another's output first.\n"
+        f"🔗 CHAIN GUI ACTIONS IN ONE TURN: desktop actions (click, type_text, hotkey, ui_click, ui_type…) run "
+        f"strictly one after another in the order you issue them, and each waits for the screen to settle. So when "
+        f"the screen won't need re-checking in between, issue the whole sequence in ONE turn — e.g. click the search "
+        f"box, type_text the query, hotkey ['enter'] — instead of one action per turn. You may end the chain with "
+        f"get_screen_state to verify. Do NOT chain past a step whose outcome you must SEE first (a menu that has to "
+        f"open, a page that has to load before you know where to click), never put ui_inspect mid-chain (it runs in "
+        f"parallel, not in order), and request_approval must be the LAST call of its turn — anything after it in the "
+        f"same turn is skipped.\n\n"
         f"✅ TASKS & AFTERNOON CHECK-IN: when the user mentions something they need to do ('remind me to…', 'I "
         f"need to…', 'don't forget…') or you capture a meeting action item, call add_task to save it. Once a day "
         f"(default 3pm) JARVIS automatically asks the user which open tasks they've done — when they reply (e.g. "
@@ -1063,7 +1069,7 @@ def _build_system_prompt() -> str:
         f"(vision tokens) and error-prone. Use them ONLY when ui_inspect can't find the control (e.g. a canvas, a "
         f"game, an unusual web widget). Never default to screenshots for standard buttons, menus, fields, or links.\n"
         f"  Pixel fallback (only when UIA fails): get_screen_state() → click(x,y) a point you SEE in that image → "
-        f"type_text(text) → hotkey(keys=['enter']) → verify. Give x and y as SEPARATE numbers within the image.\n\n"
+        f"type_text(text) → hotkey(keys=['enter']) → verify — issue click + type_text + hotkey TOGETHER in one turn. Give x and y as SEPARATE numbers within the image.\n\n"
         f"🏁 FINISH WHAT YOU START — never stop after merely opening an app, tab, or URL. Opening something is a "
         f"SETUP step, not the answer. Keep taking tool actions in the SAME turn until the actual goal is done "
         f"(read the content, gather the info, complete the task) and you can give a real result. Do not hand "
@@ -1087,7 +1093,7 @@ def _build_system_prompt() -> str:
         f"  - NEVER use send_telegram_message for reminders — that sends IMMEDIATELY.\n\n"
         f"SCREEN & VISION:\n"
         f"You can SEE the user's screen. NEVER say you can't see it.\n"
-        f"There is a 5-second cooldown between screenshots.\n"
+        f"take_screenshot has a 5-second cooldown; get_screen_state has none — use get_screen_state in GUI loops.\n"
         + _custom_instructions_block()
     )
     # Swap in any user-edited skill blocks (Settings → Skills).
@@ -1777,6 +1783,8 @@ class ClaudeBrain:
         # Only the interactive chat can dispatch to the fleet.
         if source == "background":
             active_tools = [t for t in active_tools if t["name"] != "spawn_background_task"]
+        if active_tools:
+            active_tools = active_tools[:-1] + [{**active_tools[-1], "cache_control": {"type": "ephemeral"}}]
 
         guard = ToolGuard()   # no-progress circuit breaker for this turn
         halt_reason = ""
@@ -1856,8 +1864,14 @@ class ClaudeBrain:
             for tool_use in tool_uses:
                 yield {"type": "tool_call", "tool": tool_use.name, "input": tool_use.input}
 
+            approval_at = next((i for i, tu in enumerate(tool_uses) if tu.name == "request_approval"), None)
+            after_approval = {tu.id for tu in tool_uses[approval_at + 1:]} if approval_at is not None else set()
+
             async def _run(tu):
                 nonlocal screenshot_count
+                if tu.id in after_approval:
+                    return tu, ("Not executed: it was issued in the same turn as request_approval. Wait for the "
+                                "approval result, then issue it again if approved.")
                 # Screenshot budget — vision tokens are the priciest. Cap per turn.
                 if tu.name in ("get_screen_state", "take_screenshot"):
                     if screenshot_count >= MAX_SHOTS:
