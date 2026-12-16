@@ -40,6 +40,7 @@ GUI_STEP_TOOLS = {
     "click", "type_text", "hotkey", "scroll", "get_screen_state", "take_screenshot",
     "press_key", "wait_seconds", "ui_focus", "ui_click", "ui_type", "open_application",
     "list_windows", "human_scroll", "human_right_click", "smart_click",
+    "open_url", "play_youtube",
 }
 
 
@@ -621,6 +622,31 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "play_youtube",
+        "description": (
+            "Play a song/video on YouTube in ONE call, no screenshots: finds the first search result headlessly "
+            "and opens it in the user's default browser, where it autoplays. Use this for ANY 'play X on YouTube' / "
+            "'put on <song>' request instead of opening YouTube and clicking around."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "What to search for, e.g. 'lofi hip hop radio'."}},
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "open_url",
+        "description": (
+            "Open a specific http(s) web page in the user's default browser (new tab). Use when you already "
+            "know the URL. Not for looking things up — use web_search for that."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"url": {"type": "string", "description": "Full URL, e.g. 'https://www.youtube.com'."}},
+            "required": ["url"],
+        },
+    },
+    {
         "name": "open_application",
         "description": (
             "Open a desktop application or a URL on THIS computer (cross-platform). "
@@ -766,6 +792,8 @@ TOOLS: list[dict] = [
 # do NOT expose these to the chat brain. Real, interactive web work uses the
 # user's own logged-in browser via desktop control instead.
 _EXCLUDE_FROM_CHAT = {"browser_agent", "smart_browser_execute"}
+if not cfg.FAST_PATHS:
+    _EXCLUDE_FROM_CHAT |= {"play_youtube", "open_url"}
 
 
 def _dedupe_by_name(tools: list[dict]) -> list[dict]:
@@ -1010,6 +1038,13 @@ def _build_system_prompt() -> str:
         f"CONTROLLING THIS PC (works on {_OS}):\n"
         f"  - open_application(app='notepad' | 'chrome' | 'code' | 'https://gmail.com'): launch an app or URL.\n"
         f"  These control the user's REAL screen, mouse and keyboard. Act; don't give the user manual steps.\n"
+        + (
+            "⚡ FAST PATHS — try these BEFORE any screenshot or clicking: play_youtube(query) plays a song/video "
+            "on YouTube in one call (it opens the first result, which autoplays — do NOT screenshot or click "
+            "afterwards to check); open_url(url) opens a known web page in the user's browser. A new tab is fine "
+            "for these. Only fall back to get_screen_state + click if a fast path reports a failure.\n"
+            if cfg.FAST_PATHS else ""
+        ) +
         f"♻️ REUSE BEFORE OPENING — the user hates duplicate windows/tabs. BEFORE open_application, call "
         f"list_windows() to see what's already running. If the app you need is already open, ui_focus it and use "
         f"it — do NOT open a second copy. For a website (Gmail, Calendar, a docs page): if a browser is already "
@@ -1307,6 +1342,14 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
 
         if name == "open_application":
             return _open_application(input_data.get("app", ""))
+
+        if name == "open_url":
+            from tools.fast_paths import open_url
+            return open_url(input_data.get("url", ""))
+
+        if name == "play_youtube":
+            from tools.fast_paths import play_youtube
+            return await play_youtube(input_data.get("query", ""))
 
         if name == "take_screenshot":
             import time

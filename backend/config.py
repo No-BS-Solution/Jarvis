@@ -90,6 +90,8 @@ class Config:
     # after GUI_ESCALATE_AFTER consecutive failed GUI actions or a ToolGuard nudge.
     GUI_FAST_LOOP: bool = os.getenv("JARVIS_GUI_FAST_LOOP", "1") == "1"
     GUI_ESCALATE_AFTER: int = int(os.getenv("JARVIS_GUI_ESCALATE_AFTER", "2"))
+    # Vision-free tools for common tasks: play_youtube, open_url.
+    FAST_PATHS: bool = os.getenv("JARVIS_FAST_PATHS", "1") == "1"
 
     # ── Gemini ────────────────────────────────────────────────
     GEMINI_MODEL: str = "gemini-2.0-flash"
