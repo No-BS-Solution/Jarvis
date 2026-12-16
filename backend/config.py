@@ -83,7 +83,7 @@ class Config:
     # SETTLE_TIMEOUT s; give up early after SETTLE_QUIET s with no change at all).
     SETTLE: bool = os.getenv("JARVIS_SETTLE", "1") == "1"
     SETTLE_TIMEOUT: float = float(os.getenv("JARVIS_SETTLE_TIMEOUT", "2.0"))
-    SETTLE_QUIET: float = float(os.getenv("JARVIS_SETTLE_QUIET", "0.3"))
+    SETTLE_QUIET: float = float(os.getenv("JARVIS_SETTLE_QUIET", "0.15"))
     # Cheap GUI loop: after a batch of plain desktop actions, the next step runs on
     # router.pick("gui_step") (Haiku; override CLAUDE_MODEL_GUI_STEP). Escalate to
     # router.pick("agentic") (override CLAUDE_MODEL_AGENTIC) for the rest of the turn

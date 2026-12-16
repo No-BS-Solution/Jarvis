@@ -1177,7 +1177,9 @@ def _build_system_prompt() -> str:
         f"  - NEVER use send_telegram_message for reminders — that sends IMMEDIATELY.\n\n"
         f"SCREEN & VISION:\n"
         f"You can SEE the user's screen. NEVER say you can't see it.\n"
-        f"take_screenshot has a 5-second cooldown; get_screen_state has none — use get_screen_state in GUI loops.\n"
+        f"take_screenshot has a 5-second cooldown; get_screen_state has none — use get_screen_state in GUI loops. "
+        f"Working inside one app? get_screen_state(scope='window', marks=true) shows just that window with "
+        f"numbered controls — click by number with ui_click(target='#N'), no pixel guessing.\n"
         + _custom_instructions_block()
     )
     # Swap in any user-edited skill blocks (Settings → Skills).
@@ -1955,7 +1957,9 @@ class ClaudeBrain:
 
         guard = ToolGuard()   # no-progress circuit breaker for this turn
         halt_reason = ""
-        prev_batch_gui = False   # last tool batch was plain desktop actions -> cheap next step
+        # last tool batch was plain desktop actions -> cheap next step (a simple one-shot
+        # GUI command like "play X on youtube" starts cheap right away)
+        prev_batch_gui = router.looks_simple_gui(last_user)
         escalated = False        # GUI trouble -> strong model for the rest of the turn
         gui_fail_streak = 0
         trace: list[tuple[str, dict, str]] = []   # (tool, input, status) in issue order, for routines

@@ -156,3 +156,30 @@ def test_marks_number_onscreen_controls_as_refs(monkeypatch):
     legend = desktop._draw_marks(Image.new("RGB", (1280, 720)), (0, 0, 1920, 1080), 1.5, 1.5)
     assert "#1 [Button] Send" in legend and "#2 [Edit] Search" in legend and "Hidden" not in legend
     assert wc._refs == {1: send, 2: ok}
+
+
+def test_settle_stops_waiting_when_a_chained_action_is_queued(monkeypatch):
+    a, b = np.zeros((10, 10), np.int16), np.full((10, 10), 200, np.int16)
+    _feed_thumbs(monkeypatch, [b, a, b, a, b, a])  # screen keeps changing
+    secs, outcome = asyncio.run(capture.wait_until_stable(a, timeout=2, interval=0.01, interrupt=lambda: True))
+    assert "next chained action" in outcome and secs < 0.1
+
+
+async def test_desktop_waiters_counts_queued_actions():
+    import concurrency
+
+    gate = asyncio.Event()
+    seen = []
+
+    async def first():
+        seen.append(concurrency.desktop_waiters())
+        await gate.wait()
+        seen.append(concurrency.desktop_waiters())
+        return "a"
+    t1 = asyncio.ensure_future(concurrency.run_tool("click", first))
+    await asyncio.sleep(0)
+    t2 = asyncio.ensure_future(concurrency.run_tool("type_text", lambda: asyncio.sleep(0, "b")))
+    await asyncio.sleep(0.01)
+    gate.set()
+    assert await t1 == "a" and await t2 == "b"
+    assert seen == [0, 1] and concurrency.desktop_waiters() == 0
