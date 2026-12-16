@@ -863,6 +863,9 @@ if not cfg.FAST_PATHS:
     _EXCLUDE_FROM_CHAT |= {"play_youtube", "open_url"}
 if not cfg.GRAPH_CLIENT_ID:
     _EXCLUDE_FROM_CHAT |= {"read_calendar", "read_work_mail", "m365_connect"}
+if _OS == "Windows":
+    # AppleScript-only; hotkey / ui_focus / list_windows / open_application cover these.
+    _EXCLUDE_FROM_CHAT |= {"control_app", "press_key", "get_active_window_title"}
 
 
 def _dedupe_by_name(tools: list[dict]) -> list[dict]:
@@ -1000,7 +1003,8 @@ def _build_system_prompt() -> str:
         f"should have its link. If the user asks for links, give the exact URLs you used.\n"
         f"  4. browser_agent: ONLY for interactive tasks that truly need a real browser — logging in, filling a "
         f"form, adding to cart, booking, clicking through a flow. Not for reading/looking things up.\n"
-        f"  5. control_app: open/close/focus desktop apps. Use action='search' first if unsure of exact app name.\n"
+        + ("  5. open_application / list_windows / ui_focus: open, find and focus desktop apps.\n" if _OS == "Windows" else
+           "  5. control_app: open/close/focus desktop apps. Use action='search' first if unsure of exact app name.\n") +
         f"🖥️ INSTALLED DESKTOP APPS COME FIRST: Figma, Teams, Slack, Outlook, Spotify, VS Code, and the Claude "
         f"desktop app are INSTALLED on this PC and already logged in. When the user names one of these, ALWAYS open "
         f"the DESKTOP app: open_application('figma') then ui_focus('Figma') → ui_inspect → ui_click/ui_type. NEVER "
@@ -1100,7 +1104,7 @@ def _build_system_prompt() -> str:
         f"say exactly which account is asking to re-authenticate and ask the user to complete the sign-in, then say "
         f"they can tell you to continue. If another mailbox/account is ALREADY open and signed in, offer to read "
         f"that one instead. Ending your turn brings JARVIS to the front so the user sees the ask right away.\n"
-        f"For calendar: {prefs.get('calendar_app', 'google_calendar')}. Web services → browser_agent. Native apps → control_app.\n\n"
+        f"For calendar: {prefs.get('calendar_app', 'google_calendar')}. Native apps → {'open_application + ui_focus' if _OS == 'Windows' else 'control_app'}.\n\n"
         f"🗂️ ORGANIZING FILES — you MAY freely help arrange the user's files: go into folders, CREATE folders "
         f"(file_operation mkdir), and MOVE / RENAME / COPY files (file_operation) as needed — these do NOT need "
         f"approval, so just do them when asked. The ONE exception: NEVER delete a file or folder without asking — "
@@ -1178,6 +1182,64 @@ def _build_system_prompt() -> str:
     )
     # Swap in any user-edited skill blocks (Settings → Skills).
     return apply_overrides(prompt, hrm_url=hrm_url)
+
+
+_PLAYBOOK_TOPICS = re.compile(
+    r"\b(today|tomorrow|tonight|agenda|schedule|calendar|meeting|standup|start (my )?day|e-?mails?|mail|"
+    r"inbox|outlook|gmail|unread|hrm|teams|danas|sutra|sastan\w*|mejl\w*|imejl\w*|po[sš]t\w*|kalendar\w*)\b", re.I)
+_PLAYBOOK_POINTER = ("[The daily-routine and email playbooks load automatically when the user asks about their day, "
+                     "calendar, meetings or email.]\n")
+
+
+def _lean_system_prompt(full: str, user_texts: list[str]) -> str:
+    """Drop the long agenda/email playbooks (~1.8k tokens) when nothing in the conversation is about
+    the day, calendar or email. Removes whatever text is current (default or the user's override)."""
+    if not cfg.LEAN_CONTEXT or any(_PLAYBOOK_TOPICS.search(t or "") for t in user_texts):
+        return full
+    from skills_registry import get_skill
+    hrm_url = __import__("os").getenv("JARVIS_HRM_URL", "https://hrm.htec.rs/#/personal-worklog?personId=1297")
+    lean = full
+    for k in ("daily_routine", "email"):
+        block = get_skill(k, hrm_url=hrm_url)
+        if block and block in lean:
+            lean = lean.replace(block, "")
+    return lean if lean == full else lean + _PLAYBOOK_POINTER
+
+
+# Tool outputs that describe the screen at one moment; once newer ones exist they are stale.
+_TRANSIENT_TOOLS = {"ui_inspect", "list_windows", "get_active_window_title"}
+_KEEP_RECENT = 3     # newest transient outputs always kept verbatim
+_COMPACT_EVERY = 6   # compact in batches so the cached prefix is only rewritten now and then
+
+
+def _compact_stale_outputs(messages: list[dict]) -> int:
+    """Replace old, long screen-state tool outputs with a one-line stub. Returns how many."""
+    if not cfg.LEAN_CONTEXT:
+        return 0
+    names: dict[str, str] = {}
+    for m in messages:
+        if m.get("role") == "assistant" and isinstance(m.get("content"), list):
+            for b in m["content"]:
+                bid = b.get("id") if isinstance(b, dict) else getattr(b, "id", None)
+                bname = b.get("name") if isinstance(b, dict) else getattr(b, "name", None)
+                if bid:
+                    names[bid] = bname
+    big = []
+    for m in messages:
+        if m.get("role") == "user" and isinstance(m.get("content"), list):
+            for b in m["content"]:
+                if (isinstance(b, dict) and b.get("type") == "tool_result"
+                        and names.get(b.get("tool_use_id")) in _TRANSIENT_TOOLS
+                        and sum(len(x.get("text", "")) for x in b.get("content", []) if isinstance(x, dict)) > 400):
+                    big.append(b)
+    stale = big[:-_KEEP_RECENT] if len(big) > _KEEP_RECENT else []
+    if len(stale) < _COMPACT_EVERY:
+        return 0
+    for b in stale:
+        tool = names.get(b["tool_use_id"])
+        b["content"] = [{"type": "text", "text": f"[{tool} output from an earlier step omitted — the screen has "
+                                                 f"changed since; call {tool} again if you need it]"}]
+    return len(stale)
 
 
 def _custom_instructions_block() -> str:
@@ -1870,7 +1932,9 @@ class ClaudeBrain:
         # every tool-loop iteration and every turn. Cache it: cache reads bill at
         # ~0.1×, cutting repeated input cost ~90%. The volatile block sits after
         # the breakpoint so it never invalidates the cache.
-        system_for_call = [{"type": "text", "text": self.system_prompt,
+        user_texts = [m["content"] for m in claude_messages
+                      if m.get("role") == "user" and isinstance(m.get("content"), str)]
+        system_for_call = [{"type": "text", "text": _lean_system_prompt(self.system_prompt, user_texts),
                             "cache_control": {"type": "ephemeral"}}]
         if volatile.strip():
             system_for_call.append({"type": "text", "text": volatile.strip()})
@@ -1949,6 +2013,9 @@ class ClaudeBrain:
             # by area, so without this a long GUI task resends every screenshot each
             # turn and cost explodes. This is what makes a larger action budget safe.
             _trim_old_images(claude_messages)
+            # Steps get slower as history grows; stale screen dumps are pure dead weight.
+            if (n := _compact_stale_outputs(claude_messages)):
+                log.info(f"compacted {n} stale tool outputs")
             # Cache the growing transcript so each loop iteration reads it (~0.1×)
             # instead of paying full input for the whole history every time.
             _apply_message_cache(claude_messages)
