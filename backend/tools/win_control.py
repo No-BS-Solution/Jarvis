@@ -173,6 +173,17 @@ def _scan(win) -> list[tuple[str, str, object]]:
     return out
 
 
+def ref_name(target: str) -> str:
+    """The real control name behind a '#12' ref (for approval checks / recording); else target as-is."""
+    t = (target or "").strip()
+    if t.startswith("#") and t[1:].isdigit() and int(t[1:]) in _refs:
+        try:
+            return (_refs[int(t[1:])].CachedName or "").strip() or t
+        except Exception:
+            return t
+    return t
+
+
 def _match(win, target: str, types=None):
     """Element for '#12' (a ref from the last ui_inspect) or the best name match."""
     t = (target or "").strip()

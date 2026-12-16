@@ -1603,8 +1603,8 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
             return ui_inspect(input_data.get("window", ""))
 
         elif name == "ui_click":
-            from tools.win_control import ui_click
-            refusal = await _gate_risky_click(input_data.get("target", ""))
+            from tools.win_control import ui_click, ref_name
+            refusal = await _gate_risky_click(ref_name(input_data.get("target", "")))
             if refusal:
                 return refusal
             return ui_click(input_data.get("window", ""), input_data["target"])

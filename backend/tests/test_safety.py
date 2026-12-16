@@ -74,3 +74,22 @@ def test_parse_hotkey():
     assert estop.parse_hotkey("ctrl+alt+F12") == (0x3, 0x7B)
     with pytest.raises(ValueError):
         estop.parse_hotkey("ctrl+alt")
+
+
+async def test_risky_click_by_ref_is_gated_by_real_name(monkeypatch):
+    import tools.win_control as wc
+
+    class El:
+        CachedName = "Send"
+    wc._refs.clear()
+    wc._refs[12] = El()
+    asked = []
+
+    async def deny(action, detail):
+        asked.append(action)
+        return False
+    monkeypatch.setattr(claude, "_request_approval", deny)
+    monkeypatch.setattr(wc, "ui_click", lambda w, t: "Clicked")
+    claude._turn_approvals.set({})
+    out = await claude._execute_tool("ui_click", {"target": "#12"})
+    assert "DENIED" in out and asked == ["Click 'Send'"]
