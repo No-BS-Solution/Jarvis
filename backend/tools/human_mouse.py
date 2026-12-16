@@ -17,6 +17,7 @@ import time
 
 import pyautogui
 
+import estop
 from config import cfg
 
 log = logging.getLogger("jarvis.human_mouse")
@@ -67,6 +68,7 @@ def human_move(x: int, y: int, duration: float = None) -> None:
     if cfg.FAST_INPUT:
         pyautogui.moveTo(x, y)
         return
+    gen = estop.generation()
     start_x, start_y = pyautogui.position()
     
     # Add random ±3px offset to final target
@@ -111,6 +113,8 @@ def human_move(x: int, y: int, duration: float = None) -> None:
     
     # Move main part
     for i in range(1, steps_main + 1):
+        if estop.stopped_since(gen):
+            return
         t = i / steps_main
         t = math.sin(t * math.pi / 2) # ease out
         
@@ -185,8 +189,10 @@ def human_scroll(x: int, y: int, amount: int, direction: str = "down") -> None:
     time.sleep(random.uniform(0.1, 0.3))
     
     log.info(f"↕️ Human scrolling {direction} {steps} steps")
-    
+    gen = estop.generation()
     for i in range(steps):
+        if estop.stopped_since(gen):
+            return
         scroll_val = sign * random.randint(1, 3) 
         pyautogui.scroll(scroll_val)
         delay = 0.01 + (i / steps) * 0.05
@@ -202,7 +208,10 @@ def human_type(text: str, wpm: int = 60) -> None:
     
     log.info(f"⌨️ Human typing: '{text[:20]}{'...' if len(text) > 20 else ''}' at ~{wpm} wpm")
     
+    gen = estop.generation()
     for char in text:
+        if estop.stopped_since(gen):
+            return
         pyautogui.write(char)
         if char in ['.', ',', '!', '?', ';', ':']:
             time.sleep(random.uniform(0.2, 0.5))
