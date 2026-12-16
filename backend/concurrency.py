@@ -81,7 +81,7 @@ def _lane_primitives(target: str = DEFAULT_TARGET) -> tuple[asyncio.Lock, asynci
 # two blocking approval prompts at once.
 EXCLUSIVE_TOOLS: set[str] = set(DESKTOP_TOOL_NAMES) | {
     # window / focus / launch
-    "open_application", "control_app", "ui_focus",
+    "open_application", "control_app", "ui_focus", "open_url", "play_youtube",
     # keyboard / mouse
     "type_text", "press_key", "smart_click", "ui_click", "ui_type",
     "human_scroll", "human_right_click", "watch_for",
