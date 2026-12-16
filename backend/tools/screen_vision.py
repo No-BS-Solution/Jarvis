@@ -259,12 +259,8 @@ def find_text_on_screen(text: str, fuzzy: bool = True) -> tuple[int, int] | None
 # ── Fallback ──────────────────────────────────────────────────
 
 async def find_by_ai_vision(description: str) -> tuple[int, int] | None:
-    """Method 5: Gemini Vision fallback."""
-    log.info("OpenCV failed, using Gemini Vision fallback")
-    
-    from config import cfg
-    from google import genai
-    from google.genai import types
+    """Method 5: AI vision fallback (Gemini or Claude, per JARVIS_VISION_PROVIDER)."""
+    log.info("OpenCV failed, using AI vision fallback")
 
     screen = capture_screen()
     # Convert BGR to RGB, then to PIL Image, then to base64
@@ -280,8 +276,6 @@ async def find_by_ai_vision(description: str) -> tuple[int, int] | None:
         
     img_bytes = capture.encode(pil_img)
 
-    client = genai.Client(api_key=cfg.GEMINI_API_KEY)
-    
     prompt = (
         f"Find the UI element: '{description}'. "
         "Return a JSON object with exact keys: "
@@ -292,43 +286,10 @@ async def find_by_ai_vision(description: str) -> tuple[int, int] | None:
         "If not found, set found to false."
     )
     
-    contents = [
-        types.Content(
-            role="user",
-            parts=[
-                types.Part.from_text(text=prompt),
-                types.Part.from_bytes(data=img_bytes, mime_type=capture.media_type(img_bytes))
-            ]
-        )
-    ]
-    
     try:
-        # Use asyncio to thread it
-        import asyncio
-        response = await asyncio.to_thread(
-            client.models.generate_content,
-            model=cfg.GEMINI_MODEL,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                temperature=0.1,
-                response_mime_type="application/json"
-            )
-        )
-        
-        text_resp = response.candidates[0].content.parts[0].text
-        # Clean up possible markdown formatting
-        text_resp = text_resp.strip()
-        if text_resp.startswith("```json"):
-            text_resp = text_resp[7:]
-        if text_resp.startswith("```"):
-            text_resp = text_resp[3:]
-        if text_resp.endswith("```"):
-            text_resp = text_resp[:-3]
-            
-        data = json.loads(text_resp)
-        if isinstance(data, list):
-            data = data[0] if len(data) > 0 else {}
-            
+        from tools.vision_navigator import ask_vision_json  # lazy: vision_navigator imports this module
+        data = await ask_vision_json(prompt, img_bytes)
+
         if data.get("found"):
             # The coordinates from Gemini are based on the (possibly resized) image we sent
             # `scale_back` translates Gemini coordinates to raw image coordinates
@@ -342,9 +303,9 @@ async def find_by_ai_vision(description: str) -> tuple[int, int] | None:
             logical_x = int(raw_x / logical_scale)
             logical_y = int(raw_y / logical_scale)
             
-            log.info(f"Gemini Vision found element at raw ({raw_x}, {raw_y}) -> logical ({logical_x}, {logical_y}) with conf {data.get('confidence')}")
+            log.info(f"AI vision found element at raw ({raw_x}, {raw_y}) -> logical ({logical_x}, {logical_y}) with conf {data.get('confidence')}")
             return (logical_x, logical_y)
     except Exception as e:
-        log.error(f"Gemini Vision fallback failed: {e}")
+        log.error(f"AI vision fallback failed: {e}")
         
     return None
