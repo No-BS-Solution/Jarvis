@@ -15,36 +15,27 @@ Windows with display scaling those differ again. We handle this by:
 
 from __future__ import annotations
 
-import base64
-import io
+import hashlib
 import logging
+import time
+from contextvars import ContextVar
+
+from tools import capture  # sets DPI awareness — must import before pyautogui
 
 log = logging.getLogger("jarvis.desktop")
-
-# ── DPI awareness (Windows) so screenshot pixels == pyautogui pixels ──
-try:
-    import ctypes
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PER_MONITOR_AWARE_V2
-    except Exception:
-        ctypes.windll.user32.SetProcessDPIAware()
-except Exception:
-    pass  # non-Windows or already set
 
 try:
     import pyautogui
 
+    from config import cfg
+
     pyautogui.FAILSAFE = True
-    pyautogui.PAUSE = 0.3
+    pyautogui.PAUSE = 0 if cfg.FAST_INPUT else 0.3
     _PYAUTOGUI_OK = True
 except Exception as e:  # pragma: no cover
     pyautogui = None  # type: ignore
     _PYAUTOGUI_OK = False
     log.warning(f"pyautogui unavailable ({e}); desktop tools will report errors when used.")
-
-# Target width for the image we send the model. 1440 keeps dense UIs (email
-# lists, web apps) legible enough to READ text from the screenshot.
-_TARGET_W = 1440
 
 # Remembered from the last get_screen_state so click/scroll can map back.
 _scale_x = 1.0
@@ -106,8 +97,19 @@ DESKTOP_TOOLS: list[dict] = [
     },
     {
         "name": "get_screen_state",
-        "description": "Capture the current screen so you can see what's on it before acting. Returns an image; give click/scroll coordinates within THIS image.",
-        "input_schema": {"type": "object", "properties": {}},
+        "description": (
+            "Capture the screen so you can see it before acting. Returns an image; give click/scroll coordinates "
+            "within THIS image. scope='window' captures only the active window (fewer tokens, sharper). "
+            "marks=true draws numbered boxes on the window's controls and lists them — then click one exactly "
+            "with ui_click(target='#N') instead of guessing pixels."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "enum": ["screen", "window"], "default": "screen"},
+                "marks": {"type": "boolean", "default": False},
+            },
+        },
     },
 ]
 
@@ -124,29 +126,83 @@ def _num(v) -> int:
     return int(float(s))
 
 
-def _capture_scaled() -> tuple[str, int, int]:
-    """Grab the primary monitor, remember scale+offset, return (b64, img_w, img_h)."""
+def _foreground_box(full_w: int, full_h: int) -> tuple[int, int, int, int] | None:
+    """Visible bounds of the foreground window in capture pixels, clamped to the screen."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        hwnd = ctypes.windll.user32.GetForegroundWindow()
+        r = wintypes.RECT()
+        # DWM extended frame bounds = what you actually see (no invisible resize borders), physical px.
+        if ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)) != 0:
+            return None
+    except Exception:
+        return None
+    box = (max(0, r.left), max(0, r.top), min(full_w, r.right), min(full_h, r.bottom))
+    if box[2] - box[0] < 200 or box[3] - box[1] < 150:
+        return None  # minimised, off the primary monitor, or a tiny popup: show the whole screen
+    return box
+
+
+def _capture_scaled(scope: str = "screen", marks: bool = False) -> tuple[str, int, int, str]:
+    """Grab the primary monitor (or just the active window), remember scale+offset,
+    optionally draw numbered control marks. → (b64, img_w, img_h, marks_text)."""
     global _scale_x, _scale_y, _off_x, _off_y
-    import mss
-    from PIL import Image
+    t0 = time.perf_counter()
+    img, mon_left, mon_top = capture.grab()
+    t1 = time.perf_counter()
+    # Map image px → pyautogui's own coordinate space (not the capture's), so clicks
+    # land right whether or not the process ended up DPI-aware at 125%/150% scaling.
+    sw, sh = pyautogui.size()
+    kx, ky = sw / img.width, sh / img.height
+    box = (_foreground_box(img.width, img.height) if scope == "window" else None) or (0, 0, img.width, img.height)
+    shot = capture.downscale(img.crop(box) if box != (0, 0, img.width, img.height) else img)
+    sx, sy = (box[2] - box[0]) / shot.width, (box[3] - box[1]) / shot.height  # capture px per image px
+    _scale_x, _scale_y = sx * kx, sy * ky
+    _off_x, _off_y = round((mon_left + box[0]) * kx), round((mon_top + box[1]) * ky)
+    legend = _draw_marks(shot, box, sx, sy) if marks else ""
+    b64 = capture.to_b64(capture.encode(shot))
+    t2 = time.perf_counter()
+    log.info(f"⏱ capture={(t1 - t0) * 1000:.0f}ms encode={(t2 - t1) * 1000:.0f}ms "
+             f"({len(b64) * 3 // 4 // 1024}KB {shot.width}x{shot.height}{' window' if box[0] or box[1] else ''}"
+             f"{' marks' if legend else ''})")
+    return b64, shot.width, shot.height, legend
 
-    with mss.mss() as sct:
-        mon = sct.monitors[1]  # primary
-        raw = sct.grab(mon)
-        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
 
-    real_w, real_h = img.width, img.height
-    _off_x, _off_y = mon["left"], mon["top"]
-
-    if real_w > _TARGET_W:
-        scale = _TARGET_W / real_w
-        img = img.resize((_TARGET_W, int(real_h * scale)))
-    _scale_x = real_w / img.width
-    _scale_y = real_h / img.height
-
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return base64.b64encode(buf.getvalue()).decode("utf-8"), img.width, img.height
+def _draw_marks(shot, box, sx: float, sy: float, limit: int = 60) -> str:
+    """Set-of-marks: number the active window's on-screen controls on the image and
+    register the same numbers as ui_click '#N' refs. Returns the legend text."""
+    try:
+        from PIL import ImageDraw
+        from tools import win_control as wc
+        controls = wc._scan(wc._find_window(""))
+    except Exception as e:
+        log.info(f"marks unavailable: {e}")
+        return ""
+    draw = ImageDraw.Draw(shot)
+    wc._refs.clear()
+    lines = []
+    for ctype, name, e in controls:
+        try:
+            if e.CachedIsOffscreen:
+                continue
+            r = e.CachedBoundingRectangle
+        except Exception:
+            continue
+        x0, y0 = (r.left - box[0]) / sx, (r.top - box[1]) / sy
+        x1, y1 = (r.right - box[0]) / sx, (r.bottom - box[1]) / sy
+        if x1 - x0 < 4 or y1 - y0 < 4 or x1 < 0 or y1 < 0 or x0 > shot.width or y0 > shot.height:
+            continue
+        n = len(lines) + 1
+        wc._refs[n] = e
+        draw.rectangle([x0, y0, x1, y1], outline=(255, 0, 180), width=2)
+        tag = str(n)
+        draw.rectangle([x0, y0, x0 + 7 * len(tag) + 4, y0 + 13], fill=(255, 0, 180))
+        draw.text((x0 + 2, y0), tag, fill=(255, 255, 255))
+        lines.append(f"  #{n} [{ctype}] {name[:60]}")
+        if n >= limit:
+            break
+    return ("Numbered controls (click with ui_click(target='#N')):\n" + "\n".join(lines)) if lines else ""
 
 
 def _resolve_xy(x, y) -> tuple[int, int]:
@@ -169,14 +225,40 @@ def _to_screen(x, y) -> tuple[int, int]:
     return (_off_x + round(rx * _scale_x), _off_y + round(ry * _scale_y))
 
 
+# Per chat turn: hash of the last screenshot the model was SENT, so an identical
+# re-capture comes back as text instead of another image. None = not in a chat
+# turn (workers), which disables the shortcut.
+_last_shot: ContextVar[dict | None] = ContextVar("jarvis_last_shot", default=None)
+
+
+def new_turn() -> None:
+    """Start of a chat turn: the model has seen no screenshot yet."""
+    _last_shot.set({})
+
+
+def forget_last_shot() -> None:
+    """A different image (e.g. take_screenshot) is now the model's latest view."""
+    state = _last_shot.get()
+    if state is not None:
+        state.clear()
+
+
 async def execute_desktop_tool(name: str, inputs: dict) -> str | dict:
     if name == "get_screen_state":
         if not _PYAUTOGUI_OK:
             return "Desktop capture unavailable (no display?)."
         try:
-            b64, w, h = _capture_scaled()
+            b64, w, h, legend = _capture_scaled(inputs.get("scope", "screen"), bool(inputs.get("marks")))
+            state = _last_shot.get()
+            digest = hashlib.blake2b(b64.encode("ascii"), digest_size=16).digest()
+            if state is not None and state.get("digest") == digest:
+                return ("No visible change since your last screenshot — it is still exactly the same "
+                        f"{w}x{h}px image, so act on that one.")
+            if state is not None:
+                state["digest"] = digest
             return {
-                "text": f"Screen captured. The image is {w}x{h}px — give click/scroll coordinates within this image.",
+                "text": f"Screen captured. The image is {w}x{h}px — give click/scroll coordinates within this image."
+                        + (f"\n{legend}" if legend else ""),
                 "screenshot_b64": b64,
             }
         except Exception as e:
@@ -187,38 +269,56 @@ async def execute_desktop_tool(name: str, inputs: dict) -> str | dict:
         return "Desktop control unavailable: pyautogui failed to load (no display?)."
 
     try:
-        if name == "click":
-            sx, sy = _to_screen(inputs.get("x"), inputs.get("y"))
-            btn = inputs.get("button", "left")
-            if btn == "double":
-                pyautogui.doubleClick(sx, sy)
-            elif btn == "right":
-                pyautogui.rightClick(sx, sy)
-            else:
-                pyautogui.click(sx, sy)
-            return f"Clicked screen ({sx}, {sy}) with {btn} button"
-
-        if name == "type_text":
-            if inputs.get("clear_first"):
-                pyautogui.hotkey("ctrl", "a")
-            text = inputs["text"]
-            pyautogui.write(text, interval=0.03)
-            preview = text[:50] + ("…" if len(text) > 50 else "")
-            return f"Typed: {preview}"
-
-        if name == "hotkey":
-            keys = inputs["keys"]
-            pyautogui.hotkey(*keys)
-            return f"Pressed: {' + '.join(keys)}"
-
-        if name == "scroll":
-            sx, sy = _to_screen(inputs.get("x"), inputs.get("y"))
-            clicks = int(inputs.get("clicks", -3))
-            pyautogui.scroll(clicks * 120, x=sx, y=sy)
-            return f"Scrolled {clicks} at ({sx}, {sy})"
-
-        return f"Unknown desktop tool: {name}"
-
+        before = capture.thumb() if cfg.SETTLE else None
+        t0 = time.perf_counter()
+        msg = _act(name, inputs)
+        act_ms = (time.perf_counter() - t0) * 1000
+        settle = ""
+        if before is not None and not msg.startswith("Unknown"):
+            from concurrency import desktop_waiters  # lazy: concurrency imports this module
+            secs, outcome = await capture.wait_until_stable(before, interrupt=lambda: desktop_waiters() > 0)
+            msg += f" — screen {outcome} ({secs:.2f}s)"
+            settle = f" settle={secs * 1000:.0f}ms ({outcome})"
+        log.info(f"⏱ {name} action={act_ms:.0f}ms{settle}")
+        return msg
     except Exception as e:
         log.error(f"Desktop tool '{name}' failed: {e}")
         return f"Desktop tool error: {e}"
+
+
+def _act(name: str, inputs: dict) -> str:
+    if name == "click":
+        sx, sy = _to_screen(inputs.get("x"), inputs.get("y"))
+        btn = inputs.get("button", "left")
+        if btn == "double":
+            pyautogui.doubleClick(sx, sy)
+        elif btn == "right":
+            pyautogui.rightClick(sx, sy)
+        else:
+            pyautogui.click(sx, sy)
+        return f"Clicked screen ({sx}, {sy}) with {btn} button"
+
+    if name == "type_text":
+        if inputs.get("clear_first"):
+            pyautogui.hotkey("ctrl", "a")
+        text = inputs["text"]
+        if cfg.FAST_INPUT:
+            from tools.human_mouse import paste_text
+            paste_text(text)
+        else:
+            pyautogui.write(text, interval=0.03)
+        preview = text[:50] + ("…" if len(text) > 50 else "")
+        return f"Typed: {preview}"
+
+    if name == "hotkey":
+        keys = inputs["keys"]
+        pyautogui.hotkey(*keys)
+        return f"Pressed: {' + '.join(keys)}"
+
+    if name == "scroll":
+        sx, sy = _to_screen(inputs.get("x"), inputs.get("y"))
+        clicks = int(inputs.get("clicks", -3))
+        pyautogui.scroll(clicks * 120, x=sx, y=sy)
+        return f"Scrolled {clicks} at ({sx}, {sy})"
+
+    return f"Unknown desktop tool: {name}"

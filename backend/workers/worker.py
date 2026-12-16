@@ -33,6 +33,8 @@ from credentials.vault import decrypt_credentials
 
 # Reuse the existing Claude tool registry + executor without modifying it.
 from brain.claude import TOOLS as BASE_TOOLS, _execute_tool as _execute_base_tool, _build_system_prompt
+import estop
+from tools import capture
 from tools.desktop import DESKTOP_TOOLS, DESKTOP_TOOL_NAMES, execute_desktop_tool
 
 log = logging.getLogger("jarvis.worker")
@@ -287,8 +289,12 @@ class Worker:
 
         tool_calls_made: list[str] = []
         last_screenshot: Optional[str] = None
+        estop_gen = estop.generation()
 
         for _ in range(self.max_iterations):
+            if estop.stopped_since(estop_gen):
+                return StepResult(False, error_message=estop.STOPPED_MSG, screenshot_b64=last_screenshot,
+                                  tool_calls_made=tool_calls_made)
             _trim_old_images(messages)  # keep only the most recent screenshot to save tokens
             try:
                 response = await self.client.messages.create(
@@ -340,6 +346,9 @@ class Worker:
                     continue
 
                 # ── real tools ──
+                if estop.stopped_since(estop_gen):
+                    return StepResult(False, error_message=estop.STOPPED_MSG, screenshot_b64=last_screenshot,
+                                      tool_calls_made=tool_calls_made)
                 await bus.emit({"type": "tool_call", "run_id": run_id, "step_index": step_index,
                                 "tool": name, "input": _safe(tin)})
                 self._append_log(run_id, f"→ {name}({_short(_safe(tin))})", step_index=step_index)
@@ -363,7 +372,7 @@ class Worker:
                 content: list[dict] = [{"type": "text", "text": result_str}]
                 if screenshot_b64:
                     content.append({"type": "image", "source": {"type": "base64",
-                                    "media_type": "image/png", "data": screenshot_b64}})
+                                    "media_type": capture.media_type(screenshot_b64), "data": screenshot_b64}})
                 tool_results.append({"type": "tool_result", "tool_use_id": tu.id, "content": content})
 
             messages.append({"role": "user", "content": tool_results})

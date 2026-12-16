@@ -12,15 +12,40 @@ from __future__ import annotations
 import logging
 import math
 import random
+import sys
 import time
 
-import numpy as np
 import pyautogui
+
+import estop
+from config import cfg
 
 log = logging.getLogger("jarvis.human_mouse")
 
 # Disable pyautogui's default pause since we want precise human-like control
 pyautogui.PAUSE = 0
+pyautogui.FAILSAFE = True  # slam the mouse into a screen corner to abort
+
+
+def paste_text(text: str) -> None:
+    """Instant text entry: paste via the clipboard, then restore what was there.
+    Also handles non-ASCII (č, ć, ž…) that pyautogui.write silently drops."""
+    try:
+        import pyperclip
+        try:
+            old = pyperclip.paste()
+        except Exception:
+            old = None
+        pyperclip.copy(text)
+    except Exception as e:  # no clipboard backend: fall back to zero-delay typing
+        log.warning(f"clipboard unavailable ({e}); typing instead")
+        pyautogui.write(text, interval=0)
+        return
+    pyautogui.hotkey("command" if sys.platform == "darwin" else "ctrl", "v")
+    time.sleep(0.1)  # the app reads the clipboard asynchronously; restoring too early pastes the old text
+    # shortcut: pyperclip only round-trips TEXT, so an image on the clipboard is lost; use win32clipboard if that matters
+    if old is not None:
+        pyperclip.copy(old)
 
 
 def _cubic_bezier(t: float, p0: tuple, p1: tuple, p2: tuple, p3: tuple) -> tuple:
@@ -40,6 +65,10 @@ def human_move(x: int, y: int, duration: float = None) -> None:
     Human-like mouse movement using a bezier curve.
     Includes slight random offset and overshoot correction.
     """
+    if cfg.FAST_INPUT:
+        pyautogui.moveTo(x, y)
+        return
+    gen = estop.generation()
     start_x, start_y = pyautogui.position()
     
     # Add random ±3px offset to final target
@@ -84,6 +113,8 @@ def human_move(x: int, y: int, duration: float = None) -> None:
     
     # Move main part
     for i in range(1, steps_main + 1):
+        if estop.stopped_since(gen):
+            return
         t = i / steps_main
         t = math.sin(t * math.pi / 2) # ease out
         
@@ -106,6 +137,10 @@ def human_move(x: int, y: int, duration: float = None) -> None:
 
 def human_click(x: int, y: int, button: str = "left") -> None:
     """Move to (x,y) and click human-like."""
+    if cfg.FAST_INPUT:
+        pyautogui.click(x, y, button=button)
+        log.info(f"👆 Clicked at ({x}, {y})")
+        return
     human_move(x, y)
     
     time.sleep(random.uniform(0.08, 0.20))
@@ -118,6 +153,9 @@ def human_click(x: int, y: int, button: str = "left") -> None:
 
 def human_double_click(x: int, y: int) -> None:
     """Move to (x,y) and double click human-like."""
+    if cfg.FAST_INPUT:
+        pyautogui.doubleClick(x, y)
+        return
     human_move(x, y)
     time.sleep(random.uniform(0.08, 0.20))
     
@@ -141,15 +179,20 @@ def human_right_click(x: int, y: int) -> None:
 
 def human_scroll(x: int, y: int, amount: int, direction: str = "down") -> None:
     """Scroll in small increments with slight delays to mimic trackpad momentum."""
+    steps = abs(amount)
+    # pyautogui: positive = up; on Windows the unit is raw wheel delta (120 = one notch).
+    sign = (1 if direction == "up" else -1) * (120 if sys.platform == "win32" else 1)
+    if cfg.FAST_INPUT:
+        pyautogui.scroll(sign * steps * 2, x=x, y=y)  # ~2 notches per step, same as the human average
+        return
     human_move(x, y)
     time.sleep(random.uniform(0.1, 0.3))
     
-    steps = abs(amount)
-    sign = -1 if direction == "up" else 1
-    
     log.info(f"↕️ Human scrolling {direction} {steps} steps")
-    
+    gen = estop.generation()
     for i in range(steps):
+        if estop.stopped_since(gen):
+            return
         scroll_val = sign * random.randint(1, 3) 
         pyautogui.scroll(scroll_val)
         delay = 0.01 + (i / steps) * 0.05
@@ -158,11 +201,17 @@ def human_scroll(x: int, y: int, amount: int, direction: str = "down") -> None:
 
 def human_type(text: str, wpm: int = 60) -> None:
     """Type text with random delay between keystrokes and occasional pauses."""
+    if cfg.FAST_INPUT:
+        paste_text(text)
+        return
     base_delay = 1.0 / max(((wpm * 5) / 60), 1)
     
     log.info(f"⌨️ Human typing: '{text[:20]}{'...' if len(text) > 20 else ''}' at ~{wpm} wpm")
     
+    gen = estop.generation()
     for char in text:
+        if estop.stopped_since(gen):
+            return
         pyautogui.write(char)
         if char in ['.', ',', '!', '?', ';', ':']:
             time.sleep(random.uniform(0.2, 0.5))

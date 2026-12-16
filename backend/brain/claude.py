@@ -11,18 +11,25 @@ import asyncio
 import json
 import logging
 import platform
+import re
 import subprocess
+import time
 import uuid
 import webbrowser
+from contextvars import ContextVar
 from typing import Any, AsyncGenerator
 
 import anthropic
 
+import estop
+import routines
 from config import cfg
 from events import bus
 from concurrency import run_tool
 from brain import router
 from brain.harness import ToolGuard, classify_error
+from tools import capture
+from tools import desktop
 from tools.desktop import DESKTOP_TOOLS, DESKTOP_TOOL_NAMES, execute_desktop_tool
 
 _OS = platform.system()  # 'Windows' | 'Darwin' | 'Linux'
@@ -30,6 +37,51 @@ _OS = platform.system()  # 'Windows' | 'Darwin' | 'Linux'
 # Tools that can send, delete, or otherwise do something irreversible. These are
 # HARD-GATED: they cannot run until the user approves in the UI.
 SENSITIVE_TOOLS = {"send_telegram_message", "run_terminal_command"}
+
+# Plain desktop actions whose follow-up step is simple enough for the cheap
+# gui_step model. ui_inspect is left out on purpose: reading a control list and
+# deciding what it means goes back to the main model.
+GUI_STEP_TOOLS = {
+    "click", "type_text", "hotkey", "scroll", "get_screen_state", "take_screenshot",
+    "press_key", "wait_seconds", "ui_focus", "ui_click", "ui_type", "open_application",
+    "list_windows", "human_scroll", "human_right_click", "smart_click",
+    "open_url", "play_youtube",
+}
+
+
+# Clicking a control with one of these names is irreversible/outward-facing, so it
+# is hard-gated behind approval (the prompt asks the model to request it; this
+# makes sure). Pixel clicks and keyboard shortcuts carry no name and can't be checked.
+_RISKY_CLICK = re.compile(
+    r"\b(send|submit|buy|purchase|place order|checkout|check out|pay|delete|post|publish)\b", re.I)
+
+# Approvals the user granted in this chat turn and not yet used by a gated click.
+# None outside a chat turn (workers) → every risky click asks.
+_turn_approvals: ContextVar[dict | None] = ContextVar("jarvis_turn_approvals", default=None)
+
+
+async def _gate_risky_click(label: str) -> str | None:
+    """Return a refusal string if a risky named click is not approved, else None."""
+    if not _RISKY_CLICK.search(label or ""):
+        return None
+    state = _turn_approvals.get()
+    if state and state.get("granted", 0) > 0:
+        state["granted"] -= 1  # one approval covers one irreversible click
+        return None
+    if await _request_approval(f"Click '{label}'", f"JARVIS wants to click '{label}'. This may send, buy, "
+                               f"post or delete something and can't be undone."):
+        return None
+    return f"DENIED — the user did not approve clicking '{label}'. Do NOT try another way to do it."
+
+
+def _pick_step_model(base: str, prev_batch_gui: bool, escalated: bool) -> str:
+    """Model for the next loop iteration: escalated -> agentic for the rest of the
+    turn; right after a pure-GUI batch -> the cheap gui_step model; else the turn's model."""
+    if escalated:
+        return router.pick("agentic")
+    if cfg.GUI_FAST_LOOP and prev_batch_gui:
+        return router.pick("gui_step")
+    return base
 from preferences import get_preferences_for_prompt, get_preferences
 from user_profile import (
     get_profile_for_prompt,
@@ -45,7 +97,7 @@ log = logging.getLogger("jarvis.brain")
 TOOLS: list[dict] = [
     {
         "name": "take_screenshot",
-        "description": "Capture the current screen. Returns a base64-encoded PNG image. Use this when you need to see what's on the user's screen.",
+        "description": "Capture the current screen. Returns a base64-encoded image. Use this when you need to see what's on the user's screen.",
         "input_schema": {"type": "object", "properties": {}},
     },
     {
@@ -465,12 +517,12 @@ TOOLS: list[dict] = [
     },
     {
         "name": "ui_click",
-        "description": "Click a control BY NAME in a native app window (UI Automation, no pixels). Use after ui_inspect.",
+        "description": "Click a control in a native app window (UI Automation, no pixels) by its #ref from the last ui_inspect (e.g. '#12' — exact, preferred) or by its name.",
         "input_schema": {
             "type": "object",
             "properties": {
                 "window": {"type": "string", "description": "Part of the app window title."},
-                "target": {"type": "string", "description": "The control's visible name/text to click."},
+                "target": {"type": "string", "description": "'#12' (a ref from ui_inspect) or the control's visible name/text."},
             },
             "required": ["target"],
         },
@@ -483,7 +535,7 @@ TOOLS: list[dict] = [
             "properties": {
                 "window": {"type": "string", "description": "Part of the app window title."},
                 "text": {"type": "string", "description": "Text to type."},
-                "target": {"type": "string", "description": "Optional field name to focus first."},
+                "target": {"type": "string", "description": "Optional field to focus first: '#ref' from ui_inspect or its name."},
             },
             "required": ["text"],
         },
@@ -597,6 +649,68 @@ TOOLS: list[dict] = [
                 "detail": {"type": "string", "description": "Exactly what will happen (recipient, message text, etc.)."},
             },
             "required": ["action", "detail"],
+        },
+    },
+    {
+        "name": "read_calendar",
+        "description": (
+            "FASTEST way to get the user's work calendar: one call returns the day's meetings (with real start "
+            "times, recurring ones included) for EVERY connected Microsoft 365 account, straight from the server — "
+            "no Teams UI. Use this before opening Teams Calendar. Accounts it doesn't cover still need the Teams UI."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"day": {"type": "string", "description": "ISO date like '2026-12-17'. Omit for today."}},
+        },
+    },
+    {
+        "name": "read_work_mail",
+        "description": (
+            "Unread work (Microsoft 365 / Outlook) mail for every connected account in one call — sender, subject, "
+            "preview. Use this before opening the Outlook app."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "description": "Max messages per account (default 10)."}},
+        },
+    },
+    {
+        "name": "m365_connect",
+        "description": (
+            "Connect a Microsoft 365 work account so read_calendar / read_work_mail can use it. Returns a "
+            "microsoft.com/devicelogin code: relay it to the user — THEY sign in in their own browser."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"label": {"type": "string", "description": "Short account name, e.g. 'htec'."}},
+        },
+    },
+    {
+        "name": "play_youtube",
+        "description": (
+            "Play a song/video on YouTube in ONE call, no screenshots: finds the first search result headlessly "
+            "and opens it in the user's default browser, where it autoplays. Use this for ANY 'play X on YouTube' / "
+            "'put on <song>' request instead of opening YouTube and clicking around."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"query": {"type": "string", "description": "What to search for, e.g. 'lofi hip hop radio'."}},
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "open_url",
+        "description": (
+            "Open a known web page in the user's default browser (new tab), or an app deep link that jumps "
+            "straight to the right screen: msteams:/l/chat/0/0?users=<email>&message=<urlencoded draft> (Teams "
+            "chat with a draft typed in), mailto:<to>?subject=<s>&body=<b> (new email draft), "
+            "spotify:search:<query>, ms-settings:<page> (e.g. ms-settings:display). Not for looking things up — "
+            "use web_search for that. Drafts are NOT sent; sending still needs approval."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"url": {"type": "string", "description": "Full URL, e.g. 'https://www.youtube.com'."}},
+            "required": ["url"],
         },
     },
     {
@@ -745,6 +859,13 @@ TOOLS: list[dict] = [
 # do NOT expose these to the chat brain. Real, interactive web work uses the
 # user's own logged-in browser via desktop control instead.
 _EXCLUDE_FROM_CHAT = {"browser_agent", "smart_browser_execute"}
+if not cfg.FAST_PATHS:
+    _EXCLUDE_FROM_CHAT |= {"play_youtube", "open_url"}
+if not cfg.GRAPH_CLIENT_ID:
+    _EXCLUDE_FROM_CHAT |= {"read_calendar", "read_work_mail", "m365_connect"}
+if _OS == "Windows":
+    # AppleScript-only; hotkey / ui_focus / list_windows / open_application cover these.
+    _EXCLUDE_FROM_CHAT |= {"control_app", "press_key", "get_active_window_title"}
 
 
 def _dedupe_by_name(tools: list[dict]) -> list[dict]:
@@ -837,9 +958,15 @@ def _build_system_prompt() -> str:
         f"other (e.g. 'check my email AND find where to buy an MX2 in Ljubljana'), issue ALL the independent tool "
         f"calls TOGETHER in the same turn — JARVIS runs API/text lookups (read_emails, web_search, read_meetings, "
         f"get_weather, read_file…) in parallel and merges the results, so it's much faster. Only sequence tool calls "
-        f"when one genuinely needs another's output first. EXCEPTION: never batch desktop/GUI control actions "
-        f"(click, type_text, ui_click, open_application, browser_agent…) — those drive the one physical screen and "
-        f"must happen one at a time, in order.\n\n"
+        f"when one genuinely needs another's output first.\n"
+        f"🔗 CHAIN GUI ACTIONS IN ONE TURN: desktop actions (click, type_text, hotkey, ui_click, ui_type…) run "
+        f"strictly one after another in the order you issue them, and each waits for the screen to settle. So when "
+        f"the screen won't need re-checking in between, issue the whole sequence in ONE turn — e.g. click the search "
+        f"box, type_text the query, hotkey ['enter'] — instead of one action per turn. You may end the chain with "
+        f"get_screen_state to verify. Do NOT chain past a step whose outcome you must SEE first (a menu that has to "
+        f"open, a page that has to load before you know where to click), never put ui_inspect mid-chain (it runs in "
+        f"parallel, not in order), and request_approval must be the LAST call of its turn — anything after it in the "
+        f"same turn is skipped.\n\n"
         f"✅ TASKS & AFTERNOON CHECK-IN: when the user mentions something they need to do ('remind me to…', 'I "
         f"need to…', 'don't forget…') or you capture a meeting action item, call add_task to save it. Once a day "
         f"(default 3pm) JARVIS automatically asks the user which open tasks they've done — when they reply (e.g. "
@@ -876,12 +1003,21 @@ def _build_system_prompt() -> str:
         f"should have its link. If the user asks for links, give the exact URLs you used.\n"
         f"  4. browser_agent: ONLY for interactive tasks that truly need a real browser — logging in, filling a "
         f"form, adding to cart, booking, clicking through a flow. Not for reading/looking things up.\n"
-        f"  5. control_app: open/close/focus desktop apps. Use action='search' first if unsure of exact app name.\n"
+        + ("  5. open_application / list_windows / ui_focus: open, find and focus desktop apps.\n" if _OS == "Windows" else
+           "  5. control_app: open/close/focus desktop apps. Use action='search' first if unsure of exact app name.\n") +
         f"🖥️ INSTALLED DESKTOP APPS COME FIRST: Figma, Teams, Slack, Outlook, Spotify, VS Code, and the Claude "
         f"desktop app are INSTALLED on this PC and already logged in. When the user names one of these, ALWAYS open "
         f"the DESKTOP app: open_application('figma') then ui_focus('Figma') → ui_inspect → ui_click/ui_type. NEVER "
         f"open its website, NEVER click a browser bookmark/tab for it, and NEVER try to log in on the web — the "
         f"desktop app is already signed in. Only fall back to the browser if opening the desktop app truly fails.\n\n"
+        + (
+            "⚡ CALENDAR & WORK MAIL FAST PATH: call read_calendar and read_work_mail FIRST (together, in one "
+            "turn). For every account they return data for, use that and SKIP the Teams Calendar / Outlook UI steps "
+            "for that account — it is the same data, seconds instead of minutes. Use the UI only for accounts they "
+            "report as missing or erroring (unread Teams CHATS still need the Teams UI). If they say "
+            "M365_NOT_CONNECTED, offer once to connect (m365_connect) and carry on with the UI.\n"
+            if cfg.GRAPH_CLIENT_ID else ""
+        ) +
         f"EMAIL & CALENDAR:\n"
         f"📅🌅 DAILY ROUTINE — this ONE routine covers BOTH phrasings:\n"
         f"  • \"WHAT DO I HAVE TODAY\" / my day / my schedule / agenda / what's on today → run steps 1–6.\n"
@@ -968,7 +1104,7 @@ def _build_system_prompt() -> str:
         f"say exactly which account is asking to re-authenticate and ask the user to complete the sign-in, then say "
         f"they can tell you to continue. If another mailbox/account is ALREADY open and signed in, offer to read "
         f"that one instead. Ending your turn brings JARVIS to the front so the user sees the ask right away.\n"
-        f"For calendar: {prefs.get('calendar_app', 'google_calendar')}. Web services → browser_agent. Native apps → control_app.\n\n"
+        f"For calendar: {prefs.get('calendar_app', 'google_calendar')}. Native apps → {'open_application + ui_focus' if _OS == 'Windows' else 'control_app'}.\n\n"
         f"🗂️ ORGANIZING FILES — you MAY freely help arrange the user's files: go into folders, CREATE folders "
         f"(file_operation mkdir), and MOVE / RENAME / COPY files (file_operation) as needed — these do NOT need "
         f"approval, so just do them when asked. The ONE exception: NEVER delete a file or folder without asking — "
@@ -989,6 +1125,16 @@ def _build_system_prompt() -> str:
         f"CONTROLLING THIS PC (works on {_OS}):\n"
         f"  - open_application(app='notepad' | 'chrome' | 'code' | 'https://gmail.com'): launch an app or URL.\n"
         f"  These control the user's REAL screen, mouse and keyboard. Act; don't give the user manual steps.\n"
+        + (
+            "⚡ FAST PATHS — try these BEFORE any screenshot or clicking: play_youtube(query) plays a song/video "
+            "on YouTube in one call (it opens the first result, which autoplays — do NOT screenshot or click "
+            "afterwards to check); open_url(url) opens a known web page OR jumps straight into an app: a Teams "
+            "chat with a person and a typed draft (msteams:/l/chat/0/0?users=<email>&message=<text>), a new email "
+            "draft (mailto:), Spotify search (spotify:search:<q>), or a Windows Settings page (ms-settings:<page>) — "
+            "one call instead of navigating menus. A new tab is fine for these. Only fall back to get_screen_state "
+            "+ click if a fast path reports a failure.\n"
+            if cfg.FAST_PATHS else ""
+        ) +
         f"♻️ REUSE BEFORE OPENING — the user hates duplicate windows/tabs. BEFORE open_application, call "
         f"list_windows() to see what's already running. If the app you need is already open, ui_focus it and use "
         f"it — do NOT open a second copy. For a website (Gmail, Calendar, a docs page): if a browser is already "
@@ -1007,7 +1153,7 @@ def _build_system_prompt() -> str:
         f"(vision tokens) and error-prone. Use them ONLY when ui_inspect can't find the control (e.g. a canvas, a "
         f"game, an unusual web widget). Never default to screenshots for standard buttons, menus, fields, or links.\n"
         f"  Pixel fallback (only when UIA fails): get_screen_state() → click(x,y) a point you SEE in that image → "
-        f"type_text(text) → hotkey(keys=['enter']) → verify. Give x and y as SEPARATE numbers within the image.\n\n"
+        f"type_text(text) → hotkey(keys=['enter']) → verify — issue click + type_text + hotkey TOGETHER in one turn. Give x and y as SEPARATE numbers within the image.\n\n"
         f"🏁 FINISH WHAT YOU START — never stop after merely opening an app, tab, or URL. Opening something is a "
         f"SETUP step, not the answer. Keep taking tool actions in the SAME turn until the actual goal is done "
         f"(read the content, gather the info, complete the task) and you can give a real result. Do not hand "
@@ -1031,11 +1177,71 @@ def _build_system_prompt() -> str:
         f"  - NEVER use send_telegram_message for reminders — that sends IMMEDIATELY.\n\n"
         f"SCREEN & VISION:\n"
         f"You can SEE the user's screen. NEVER say you can't see it.\n"
-        f"There is a 5-second cooldown between screenshots.\n"
+        f"take_screenshot has a 5-second cooldown; get_screen_state has none — use get_screen_state in GUI loops. "
+        f"Working inside one app? get_screen_state(scope='window', marks=true) shows just that window with "
+        f"numbered controls — click by number with ui_click(target='#N'), no pixel guessing.\n"
         + _custom_instructions_block()
     )
     # Swap in any user-edited skill blocks (Settings → Skills).
     return apply_overrides(prompt, hrm_url=hrm_url)
+
+
+_PLAYBOOK_TOPICS = re.compile(
+    r"\b(today|tomorrow|tonight|agenda|schedule|calendar|meeting|standup|start (my )?day|e-?mails?|mail|"
+    r"inbox|outlook|gmail|unread|hrm|teams|danas|sutra|sastan\w*|mejl\w*|imejl\w*|po[sš]t\w*|kalendar\w*)\b", re.I)
+_PLAYBOOK_POINTER = ("[The daily-routine and email playbooks load automatically when the user asks about their day, "
+                     "calendar, meetings or email.]\n")
+
+
+def _lean_system_prompt(full: str, user_texts: list[str]) -> str:
+    """Drop the long agenda/email playbooks (~1.8k tokens) when nothing in the conversation is about
+    the day, calendar or email. Removes whatever text is current (default or the user's override)."""
+    if not cfg.LEAN_CONTEXT or any(_PLAYBOOK_TOPICS.search(t or "") for t in user_texts):
+        return full
+    from skills_registry import get_skill
+    hrm_url = __import__("os").getenv("JARVIS_HRM_URL", "https://hrm.htec.rs/#/personal-worklog?personId=1297")
+    lean = full
+    for k in ("daily_routine", "email"):
+        block = get_skill(k, hrm_url=hrm_url)
+        if block and block in lean:
+            lean = lean.replace(block, "")
+    return lean if lean == full else lean + _PLAYBOOK_POINTER
+
+
+# Tool outputs that describe the screen at one moment; once newer ones exist they are stale.
+_TRANSIENT_TOOLS = {"ui_inspect", "list_windows", "get_active_window_title"}
+_KEEP_RECENT = 3     # newest transient outputs always kept verbatim
+_COMPACT_EVERY = 6   # compact in batches so the cached prefix is only rewritten now and then
+
+
+def _compact_stale_outputs(messages: list[dict]) -> int:
+    """Replace old, long screen-state tool outputs with a one-line stub. Returns how many."""
+    if not cfg.LEAN_CONTEXT:
+        return 0
+    names: dict[str, str] = {}
+    for m in messages:
+        if m.get("role") == "assistant" and isinstance(m.get("content"), list):
+            for b in m["content"]:
+                bid = b.get("id") if isinstance(b, dict) else getattr(b, "id", None)
+                bname = b.get("name") if isinstance(b, dict) else getattr(b, "name", None)
+                if bid:
+                    names[bid] = bname
+    big = []
+    for m in messages:
+        if m.get("role") == "user" and isinstance(m.get("content"), list):
+            for b in m["content"]:
+                if (isinstance(b, dict) and b.get("type") == "tool_result"
+                        and names.get(b.get("tool_use_id")) in _TRANSIENT_TOOLS
+                        and sum(len(x.get("text", "")) for x in b.get("content", []) if isinstance(x, dict)) > 400):
+                    big.append(b)
+    stale = big[:-_KEEP_RECENT] if len(big) > _KEEP_RECENT else []
+    if len(stale) < _COMPACT_EVERY:
+        return 0
+    for b in stale:
+        tool = names.get(b["tool_use_id"])
+        b["content"] = [{"type": "text", "text": f"[{tool} output from an earlier step omitted — the screen has "
+                                                 f"changed since; call {tool} again if you need it]"}]
+    return len(stale)
 
 
 def _custom_instructions_block() -> str:
@@ -1271,6 +1477,9 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
             approved = await _request_approval(
                 input_data.get("action", "Action"), input_data.get("detail", "")
             )
+            state = _turn_approvals.get()
+            if approved and state is not None:
+                state["granted"] = state.get("granted", 0) + 1
             return "APPROVED — you may proceed." if approved else "DENIED — do NOT perform this action."
 
         # ── Hard gate: sensitive tools require approval before executing ──
@@ -1287,6 +1496,22 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
         if name == "open_application":
             return _open_application(input_data.get("app", ""))
 
+        if name in ("read_calendar", "read_work_mail", "m365_connect"):
+            from tools import m365
+            if name == "read_calendar":
+                return await m365.read_calendar(input_data.get("day", ""))
+            if name == "read_work_mail":
+                return await m365.read_mail(int(input_data.get("limit", 10)))
+            return await m365.connect(input_data.get("label", "work"))
+
+        if name == "open_url":
+            from tools.fast_paths import open_url
+            return open_url(input_data.get("url", ""))
+
+        if name == "play_youtube":
+            from tools.fast_paths import play_youtube
+            return await play_youtube(input_data.get("query", ""))
+
         if name == "take_screenshot":
             import time
             current_time = time.time()
@@ -1298,6 +1523,7 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
             if isinstance(result, list) and result:
                 b64_data = result[0].get("source", {}).get("data", "")
                 if b64_data:
+                    desktop.forget_last_shot()
                     return {"text": "Screenshot captured.", "screenshot_b64": b64_data}
             return "Failed to capture screenshot."
 
@@ -1442,7 +1668,10 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
             return ui_inspect(input_data.get("window", ""))
 
         elif name == "ui_click":
-            from tools.win_control import ui_click
+            from tools.win_control import ui_click, ref_name
+            refusal = await _gate_risky_click(ref_name(input_data.get("target", "")))
+            if refusal:
+                return refusal
             return ui_click(input_data.get("window", ""), input_data["target"])
 
         elif name == "ui_type":
@@ -1507,6 +1736,9 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
 
         elif name == "smart_click":
             from tools.screen_watcher import smart_click
+            refusal = await _gate_risky_click(input_data.get("description", ""))
+            if refusal:
+                return refusal
             success = await smart_click(description=input_data["description"], confirm=input_data.get("confirm", False))
             return "✅ Clicked element" if success else f"❌ Could not find/click '{input_data['description']}'"
 
@@ -1607,17 +1839,22 @@ class ClaudeBrain:
         _browser_step_callback = on_browser_step
 
         claude_messages = _convert_messages(messages)
+        desktop.new_turn()  # screenshots from earlier turns aren't in claude_messages
+        _turn_approvals.set({})
+        estop_gen = estop.generation()
         # GUI tasks need many ui_inspect→ui_click→verify cycles; multi-app
         # routines (start-my-day: 2 Teams accounts + calendar + chats + email +
         # HRM) legitimately run long. Env-overridable.
         max_iterations = int(os.getenv("JARVIS_MAX_ITERATIONS", "80"))
         full_text = ""
+        timing = {"t0": time.perf_counter(), "api": 0.0, "tools": 0.0, "steps": 0}
 
         # ── Cost controls ──
         last_user = next((m.get("content") for m in reversed(claude_messages)
                           if m.get("role") == "user" and isinstance(m.get("content"), str)), "") or ""
         model = router.choose(last_user, source)   # cheap by default, strong only when needed
         turn_tokens = {"in": 0, "out": 0, "cache_read": 0, "cache_write": 0}
+        turn_cost = 0.0
         MAX_TURN_TOKENS = int(os.getenv("JARVIS_TURN_TOKEN_CAP", "150000"))
         # Multi-app routines (e.g. start-my-day: two Teams accounts + calendar +
         # chats + HRM) legitimately need more than a handful of last-resort shots.
@@ -1626,22 +1863,27 @@ class ClaudeBrain:
         MAX_SHOTS = int(os.getenv("JARVIS_MAX_SCREENSHOTS", "22"))
         screenshot_count = 0
 
-        def _account(usage):
+        def _account(usage, used_model):
+            nonlocal turn_cost
             try:
+                cr = getattr(usage, "cache_read_input_tokens", 0) or 0
+                cw = getattr(usage, "cache_creation_input_tokens", 0) or 0
                 turn_tokens["in"] += usage.input_tokens
                 turn_tokens["out"] += usage.output_tokens
-                turn_tokens["cache_read"] += getattr(usage, "cache_read_input_tokens", 0) or 0
-                turn_tokens["cache_write"] += getattr(usage, "cache_creation_input_tokens", 0) or 0
+                turn_tokens["cache_read"] += cr
+                turn_tokens["cache_write"] += cw
+                turn_cost += router.estimate_cost(used_model, usage.input_tokens, usage.output_tokens, cr, cw)
             except Exception:
                 pass
 
         def _usage_event():
+            # Called exactly once per turn, on every exit path → log the task total here.
+            log.info(f"⏱ task total {time.perf_counter() - timing['t0']:.2f}s — {timing['steps']} model calls, "
+                     f"api {timing['api']:.2f}s, tools {timing['tools']:.2f}s")
             return {"type": "usage", "model": model,
                     "input": turn_tokens["in"], "output": turn_tokens["out"],
                     "cache_read": turn_tokens["cache_read"],
-                    "cost_usd": router.estimate_cost(
-                        model, turn_tokens["in"], turn_tokens["out"],
-                        turn_tokens["cache_read"], turn_tokens["cache_write"])}
+                    "cost_usd": round(turn_cost, 4)}
 
         # Live date/time so JARVIS can resolve anything time-relative ("today",
         # "tomorrow", "next Thursday", deadlines, when to schedule a reminder).
@@ -1692,7 +1934,9 @@ class ClaudeBrain:
         # every tool-loop iteration and every turn. Cache it: cache reads bill at
         # ~0.1×, cutting repeated input cost ~90%. The volatile block sits after
         # the breakpoint so it never invalidates the cache.
-        system_for_call = [{"type": "text", "text": self.system_prompt,
+        user_texts = [m["content"] for m in claude_messages
+                      if m.get("role") == "user" and isinstance(m.get("content"), str)]
+        system_for_call = [{"type": "text", "text": _lean_system_prompt(self.system_prompt, user_texts),
                             "cache_control": {"type": "ephemeral"}}]
         if volatile.strip():
             system_for_call.append({"type": "text", "text": volatile.strip()})
@@ -1708,11 +1952,59 @@ class ClaudeBrain:
         # Only the interactive chat can dispatch to the fleet.
         if source == "background":
             active_tools = [t for t in active_tools if t["name"] != "spawn_background_task"]
+        if active_tools:
+            active_tools = active_tools[:-1] + [{**active_tools[-1], "cache_control": {"type": "ephemeral"}}]
 
         guard = ToolGuard()   # no-progress circuit breaker for this turn
         halt_reason = ""
+        # last tool batch was plain desktop actions -> cheap next step (a simple one-shot
+        # GUI command like "play X on youtube" starts cheap right away)
+        prev_batch_gui = router.looks_simple_gui(last_user)
+        escalated = False        # GUI trouble -> strong model for the rest of the turn
+        gui_fail_streak = 0
+        trace: list[tuple[str, dict, str]] = []   # (tool, input, status) in issue order, for routines
 
-        for _ in range(max_iterations):
+        # ── Routine replay: a request we've solved before runs its saved steps with
+        # no model call per step; the model is called once afterwards to finish. ──
+        fresh_request = (claude_messages and claude_messages[-1].get("role") == "user"
+                         and claude_messages[-1].get("content") == last_user)
+        record_routine = cfg.ROUTINES and source in ("desktop", "telegram") and bool(last_user) and fresh_request
+        steps = routines.get(last_user) if record_routine else None
+        if steps:
+            from tokenjuice import compress as _compress
+            uses, results, stop_note = [], [], ""
+            for i, st in enumerate(steps):
+                if estop.stopped_since(estop_gen):
+                    stop_note = "the emergency stop was pressed"
+                    break
+                tid = f"toolu_replay_{i}_{uuid.uuid4().hex[:8]}"
+                yield {"type": "tool_call", "tool": st["tool"], "input": st["input"]}
+                res = await run_tool(st["tool"], lambda st=st: _execute_tool(st["tool"], st["input"]))
+                res_str = res if isinstance(res, str) else json.dumps(res, default=str)
+                yield {"type": "tool_result", "tool": st["tool"], "result": res_str, "screenshot_b64": None}
+                status = classify_error(res_str)
+                uses.append({"type": "tool_use", "id": tid, "name": st["tool"], "input": st["input"]})
+                results.append({"type": "tool_result", "tool_use_id": tid,
+                                "content": [{"type": "text", "text": _compress(st["tool"], res_str)}]})
+                trace.append((st["tool"], st["input"], status))
+                if status != "ok":
+                    stop_note = f"step {i + 1} ({st['tool']}) failed: {res_str[:200]}"
+                    routines.drop(last_user)  # stale — re-recorded from this turn if it ends well
+                    break
+            if uses:
+                log.info(f"routine replay: {len(uses)}/{len(steps)} steps" + (f", stopped: {stop_note}" if stop_note else ""))
+                note = (f"[JARVIS replayed the saved routine for this request: {len(uses)}/{len(steps)} steps ran"
+                        + (f"; it stopped because {stop_note}. Continue the task from here"
+                           if stop_note else ". Check the results above")
+                        + " — do NOT redo steps that already succeeded — then give the user the final answer.]")
+                claude_messages.append({"role": "assistant", "content": uses})
+                claude_messages.append({"role": "user", "content": results + [{"type": "text", "text": note}]})
+
+        for step in range(max_iterations):
+            if estop.stopped_since(estop_gen):
+                yield _usage_event()
+                yield {"type": "text_done", "text": estop.STOPPED_MSG}
+                return
             # Per-run token budget — stop before another expensive call.
             if turn_tokens["in"] + turn_tokens["out"] > MAX_TURN_TOKENS:
                 halt_reason = f"token budget reached (~{turn_tokens['in'] + turn_tokens['out']} tokens)"
@@ -1725,27 +2017,83 @@ class ClaudeBrain:
             # by area, so without this a long GUI task resends every screenshot each
             # turn and cost explodes. This is what makes a larger action budget safe.
             _trim_old_images(claude_messages)
+            # Steps get slower as history grows; stale screen dumps are pure dead weight.
+            if (n := _compact_stale_outputs(claude_messages)):
+                log.info(f"compacted {n} stale tool outputs")
             # Cache the growing transcript so each loop iteration reads it (~0.1×)
             # instead of paying full input for the whole history every time.
             _apply_message_cache(claude_messages)
 
+            step_model = _pick_step_model(model, prev_batch_gui, escalated)
+            t_api = time.perf_counter()
+
+            # Anything issued after request_approval in the same reply must wait for the answer.
+            approval_seen = False
+            after_approval: set[str] = set()
+
+            async def _run(tu):
+                nonlocal screenshot_count
+                if estop.stopped_since(estop_gen):
+                    return tu, estop.STOPPED_MSG
+                if tu.id in after_approval:
+                    return tu, ("Not executed: it was issued in the same turn as request_approval. Wait for the "
+                                "approval result, then issue it again if approved.")
+                # Screenshot budget — vision tokens are the priciest. Cap per turn.
+                if tu.name in ("get_screen_state", "take_screenshot"):
+                    if screenshot_count >= MAX_SHOTS:
+                        return tu, ("📷 Screenshot budget reached for this task. Rely on what you've already "
+                                    "seen, use text tools (ui_inspect / read_file / web_search), or hand back to the user.")
+                    screenshot_count += 1
+                t_tool = time.perf_counter()
+
+                async def _exec():
+                    # Re-check AFTER the desktop lock is acquired: a queued action must not
+                    # fire once the emergency stop has been pressed while it waited.
+                    if estop.stopped_since(estop_gen):
+                        return estop.STOPPED_MSG
+                    return await _execute_tool(tu.name, tu.input)
+                res = await run_tool(tu.name, _exec)
+                log.info(f"⏱ step {step} tool {tu.name} {(time.perf_counter() - t_tool) * 1000:.0f}ms")
+                return tu, res
+
+            # ── Execute tools — in PARALLEL across lanes, starting EARLY ──
+            # Each tool starts the moment its tool_use block finishes streaming, while
+            # the model is still writing the next ones (a click runs while the type +
+            # Enter that follow it are being generated). API/text tools fan out;
+            # desktop tools serialize behind the shared desktop lock in issue order
+            # (one physical screen). Results are reassembled in issue order after.
+            started: dict[str, asyncio.Future] = {}
+
+            def _start(tu):
+                nonlocal approval_seen
+                if approval_seen:
+                    after_approval.add(tu.id)
+                approval_seen = approval_seen or tu.name == "request_approval"
+                started[tu.id] = asyncio.ensure_future(_run(tu))
+                return {"type": "tool_call", "tool": tu.name, "input": tu.input}
+
             # Stream tokens so the UI types the answer out cinematically.
             try:
                 async with self.client.messages.stream(
-                    model=model,
+                    model=step_model,
                     max_tokens=cfg.CLAUDE_MAX_TOKENS,
                     system=system_for_call,
                     tools=active_tools,
                     messages=claude_messages,
                 ) as stream:
-                    async for delta in stream.text_stream:
-                        text_parts.append(delta)
-                        yield {"type": "text_delta", "text": delta}
+                    async for event in stream:
+                        if event.type == "text":
+                            text_parts.append(event.text)
+                            yield {"type": "text_delta", "text": event.text}
+                        elif event.type == "content_block_stop" and event.content_block.type == "tool_use":
+                            yield _start(event.content_block)
                     response = await stream.get_final_message()
             except Exception:
+                if started:
+                    raise  # tools already ran — re-requesting would run them twice
                 # Fallback to non-streaming if streaming isn't available.
                 response = await self.client.messages.create(
-                    model=model, max_tokens=cfg.CLAUDE_MAX_TOKENS,
+                    model=step_model, max_tokens=cfg.CLAUDE_MAX_TOKENS,
                     system=system_for_call, tools=active_tools, messages=claude_messages,
                 )
                 for block in response.content:
@@ -1754,7 +2102,12 @@ class ClaudeBrain:
                         yield {"type": "text_delta", "text": block.text}
 
             # Account tokens (incl. cache reads/writes) for the budget + cost display.
-            _account(getattr(response, "usage", None))
+            _account(getattr(response, "usage", None), step_model)
+            api_s = time.perf_counter() - t_api
+            timing["api"] += api_s
+            timing["steps"] += 1
+            log.info(f"⏱ step {step} model={step_model} api={api_s * 1000:.0f}ms"
+                     + (f" ({len(started)} tool(s) started early)" if started else ""))
 
             for block in response.content:
                 if block.type == "tool_use":
@@ -1762,7 +2115,9 @@ class ClaudeBrain:
 
             full_text = "".join(text_parts)
 
-            if response.stop_reason == "end_turn" or not tool_uses:
+            if not tool_uses:
+                if record_routine:
+                    routines.maybe_save(last_user, trace)
                 yield _usage_event()
                 yield {"type": "text_done", "text": full_text}
                 return
@@ -1770,30 +2125,15 @@ class ClaudeBrain:
             # Add assistant turn
             claude_messages.append({"role": "assistant", "content": response.content})
 
-            # ── Execute tools — in PARALLEL across lanes ──────────────
-            # Claude often returns several independent tool calls in one turn
-            # (e.g. read_emails + web_search). Run them concurrently: API/text
-            # tools fan out, desktop-control tools serialize behind the shared
-            # desktop lock (one physical screen). Results are streamed to the UI
-            # as each completes, then reassembled in the original order the API
-            # requires.
-            # Announce every call up front so the UI shows them all as started.
+            # Non-streaming path (or a block the stream didn't surface): start the rest now.
             for tool_use in tool_uses:
-                yield {"type": "tool_call", "tool": tool_use.name, "input": tool_use.input}
-
-            async def _run(tu):
-                nonlocal screenshot_count
-                # Screenshot budget — vision tokens are the priciest. Cap per turn.
-                if tu.name in ("get_screen_state", "take_screenshot"):
-                    if screenshot_count >= MAX_SHOTS:
-                        return tu, ("📷 Screenshot budget reached for this task. Rely on what you've already "
-                                    "seen, use text tools (ui_inspect / read_file / web_search), or hand back to the user.")
-                    screenshot_count += 1
-                res = await run_tool(tu.name, lambda: _execute_tool(tu.name, tu.input))
-                return tu, res
+                if tool_use.id not in started:
+                    yield _start(tool_use)
 
             blocks_by_id: dict[str, dict] = {}
-            tasks = [asyncio.ensure_future(_run(tu)) for tu in tool_uses]
+            traced: dict[str, tuple[dict, str]] = {}
+            t_batch = time.perf_counter()  # wall time spent waiting on tools after the reply ended
+            tasks = [started[tu.id] for tu in tool_uses]
             for fut in asyncio.as_completed(tasks):
                 tool_use, result = await fut
 
@@ -1822,17 +2162,36 @@ class ClaudeBrain:
                 elif decision["action"] == "halt":
                     halt_reason = decision["message"]
 
+                rec_input = tool_use.input
+                if tool_use.name in ("ui_click", "ui_type") and str(rec_input.get("target", "")).startswith("#"):
+                    from tools.win_control import ref_name  # record the name: refs are only valid until the next inspect
+                    rec_input = {**rec_input, "target": ref_name(rec_input["target"])}
+                traced[tool_use.id] = (rec_input, decision["status"])
+
+                # Cheap-loop escalation: repeated GUI failures or a guard nudge.
+                if tool_use.name in GUI_STEP_TOOLS:
+                    gui_fail_streak = 0 if decision["status"] == "ok" else gui_fail_streak + 1
+                if not escalated and (decision["action"] == "nudge"
+                                      or gui_fail_streak >= cfg.GUI_ESCALATE_AFTER):
+                    escalated = True
+                    why = "a ToolGuard nudge" if decision["action"] == "nudge" else f"{gui_fail_streak} GUI failures"
+                    log.info(f"escalating to {router.pick('agentic')} after {why}")
+
                 content: list[dict] = [{"type": "text", "text": result_str}]
                 if screenshot_b64:
                     content.append({
                         "type": "image",
-                        "source": {"type": "base64", "media_type": "image/png", "data": screenshot_b64},
+                        "source": {"type": "base64", "media_type": capture.media_type(screenshot_b64), "data": screenshot_b64},
                     })
                 blocks_by_id[tool_use.id] = {
                     "type": "tool_result",
                     "tool_use_id": tool_use.id,
                     "content": content,
                 }
+
+            prev_batch_gui = all(tu.name in GUI_STEP_TOOLS for tu in tool_uses)
+            trace.extend((tu.name, *traced[tu.id]) for tu in tool_uses)
+            timing["tools"] += time.perf_counter() - t_batch
 
             # Reassemble in the order Claude issued the calls.
             tool_results = [blocks_by_id[tu.id] for tu in tool_uses]
@@ -1857,7 +2216,7 @@ class ClaudeBrain:
             resp = await self.client.messages.create(
                 model=router.pick("summarize"), max_tokens=600, system=system_for_call, messages=claude_messages,
             )
-            _account(getattr(resp, "usage", None))
+            _account(getattr(resp, "usage", None), router.pick("summarize"))
             handoff = "".join(b.text for b in resp.content if b.type == "text").strip()
         except Exception:
             handoff = ""

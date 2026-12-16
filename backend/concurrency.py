@@ -81,7 +81,7 @@ def _lane_primitives(target: str = DEFAULT_TARGET) -> tuple[asyncio.Lock, asynci
 # two blocking approval prompts at once.
 EXCLUSIVE_TOOLS: set[str] = set(DESKTOP_TOOL_NAMES) | {
     # window / focus / launch
-    "open_application", "control_app", "ui_focus",
+    "open_application", "control_app", "ui_focus", "open_url", "play_youtube",
     # keyboard / mouse
     "type_text", "press_key", "smart_click", "ui_click", "ui_type",
     "human_scroll", "human_right_click", "watch_for",
@@ -91,6 +91,15 @@ EXCLUSIVE_TOOLS: set[str] = set(DESKTOP_TOOL_NAMES) | {
     "request_approval", "send_telegram_message", "run_terminal_command",
     "file_operation",
 }
+
+
+# Desktop actions currently waiting for the lock, per target.
+_waiting: dict[str, int] = {}
+
+
+def desktop_waiters(target: str = DEFAULT_TARGET) -> int:
+    """How many desktop actions are queued behind the one running (a chained follow-up)."""
+    return _waiting.get(target, 0)
 
 
 def is_exclusive(tool_name: str) -> bool:
@@ -115,7 +124,14 @@ async def run_tool(
     """
     desktop_lock, api_semaphore = _lane_primitives(target)
     if is_exclusive(tool_name):
-        async with desktop_lock:
+        _waiting[target] = _waiting.get(target, 0) + 1
+        try:
+            await desktop_lock.acquire()
+        finally:
+            _waiting[target] -= 1
+        try:
             return await coro_factory()
+        finally:
+            desktop_lock.release()
     async with api_semaphore:
         return await coro_factory()

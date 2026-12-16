@@ -119,10 +119,15 @@ async def smart_click(description: str, confirm: bool = False) -> bool:
     
     before = capture_screen()
     cv2.imwrite(str(logs_dir / f"action_{now_str}_before.png"), before)
-    
+
+    from tools import capture
+    pre = capture.thumb() if cfg.SETTLE else None
     human_click(x, y)
-    
-    await asyncio.sleep(0.5)
+
+    if pre is not None:
+        await capture.wait_until_stable(pre)
+    else:
+        await asyncio.sleep(0.5)
     after = capture_screen()
     cv2.imwrite(str(logs_dir / f"action_{now_str}_after.png"), after)
     

@@ -13,6 +13,7 @@ default model, so a bad/unknown id never breaks a call.
 from __future__ import annotations
 
 import os
+import re
 
 from config import cfg
 
@@ -28,6 +29,7 @@ _TIERS = {
     "chat": SONNET,        # conversational
     "vision": SONNET,      # screen understanding (vision-capable)
     "coding": SONNET,
+    "gui_step": HAIKU,     # one simple desktop step (click/type/screenshot) in a GUI loop
     "fast": HAIKU,         # quick, low-stakes
     "classify": HAIKU,     # routing / labelling
     "summarize": HAIKU,    # summaries / hand-backs
@@ -66,6 +68,18 @@ def looks_agentic(text: str) -> bool:
     if len(t) > 240:
         return True
     return any(h in t for h in _AGENTIC_HINTS)
+
+
+_SIMPLE_GUI = re.compile(r"^\s*(please\s+)?(play|open|launch|start|pause|resume|stop|close|put on|go to|show me)\b", re.I)
+_NOT_SIMPLE = re.compile(r"\b(send|e-?mail|mail|reply|message|buy|order|pay|delete|post|research|compare|"
+                         r"summari[sz]e|find out|and then|schedule|calendar|meeting|my day|agenda)\b", re.I)
+
+
+def looks_simple_gui(text: str) -> bool:
+    """A short one-shot desktop command ('play X on youtube', 'open spotify') that the cheap
+    gui_step model can drive from the first step; anything outward-facing or multi-part isn't."""
+    t = (text or "").strip()
+    return len(t) <= 80 and bool(_SIMPLE_GUI.match(t)) and not _NOT_SIMPLE.search(t)
 
 
 def choose(text: str, source: str = "desktop") -> str:
