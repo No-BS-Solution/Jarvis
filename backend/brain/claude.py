@@ -11,13 +11,16 @@ import asyncio
 import json
 import logging
 import platform
+import re
 import subprocess
 import uuid
 import webbrowser
+from contextvars import ContextVar
 from typing import Any, AsyncGenerator
 
 import anthropic
 
+import estop
 from config import cfg
 from events import bus
 from concurrency import run_tool
@@ -42,6 +45,31 @@ GUI_STEP_TOOLS = {
     "list_windows", "human_scroll", "human_right_click", "smart_click",
     "open_url", "play_youtube",
 }
+
+
+# Clicking a control with one of these names is irreversible/outward-facing, so it
+# is hard-gated behind approval (the prompt asks the model to request it; this
+# makes sure). Pixel clicks and keyboard shortcuts carry no name and can't be checked.
+_RISKY_CLICK = re.compile(
+    r"\b(send|submit|buy|purchase|place order|checkout|check out|pay|delete|post|publish)\b", re.I)
+
+# Approvals the user granted in this chat turn and not yet used by a gated click.
+# None outside a chat turn (workers) → every risky click asks.
+_turn_approvals: ContextVar[dict | None] = ContextVar("jarvis_turn_approvals", default=None)
+
+
+async def _gate_risky_click(label: str) -> str | None:
+    """Return a refusal string if a risky named click is not approved, else None."""
+    if not _RISKY_CLICK.search(label or ""):
+        return None
+    state = _turn_approvals.get()
+    if state and state.get("granted", 0) > 0:
+        state["granted"] -= 1  # one approval covers one irreversible click
+        return None
+    if await _request_approval(f"Click '{label}'", f"JARVIS wants to click '{label}'. This may send, buy, "
+                               f"post or delete something and can't be undone."):
+        return None
+    return f"DENIED — the user did not approve clicking '{label}'. Do NOT try another way to do it."
 
 
 def _pick_step_model(base: str, prev_batch_gui: bool, escalated: bool) -> str:
@@ -1333,6 +1361,9 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
             approved = await _request_approval(
                 input_data.get("action", "Action"), input_data.get("detail", "")
             )
+            state = _turn_approvals.get()
+            if approved and state is not None:
+                state["granted"] = state.get("granted", 0) + 1
             return "APPROVED — you may proceed." if approved else "DENIED — do NOT perform this action."
 
         # ── Hard gate: sensitive tools require approval before executing ──
@@ -1514,6 +1545,9 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
 
         elif name == "ui_click":
             from tools.win_control import ui_click
+            refusal = await _gate_risky_click(input_data.get("target", ""))
+            if refusal:
+                return refusal
             return ui_click(input_data.get("window", ""), input_data["target"])
 
         elif name == "ui_type":
@@ -1578,6 +1612,9 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
 
         elif name == "smart_click":
             from tools.screen_watcher import smart_click
+            refusal = await _gate_risky_click(input_data.get("description", ""))
+            if refusal:
+                return refusal
             success = await smart_click(description=input_data["description"], confirm=input_data.get("confirm", False))
             return "✅ Clicked element" if success else f"❌ Could not find/click '{input_data['description']}'"
 
@@ -1679,6 +1716,8 @@ class ClaudeBrain:
 
         claude_messages = _convert_messages(messages)
         desktop.new_turn()  # screenshots from earlier turns aren't in claude_messages
+        _turn_approvals.set({})
+        estop_gen = estop.generation()
         # GUI tasks need many ui_inspect→ui_click→verify cycles; multi-app
         # routines (start-my-day: 2 Teams accounts + calendar + chats + email +
         # HRM) legitimately run long. Env-overridable.
@@ -1793,6 +1832,10 @@ class ClaudeBrain:
         gui_fail_streak = 0
 
         for step in range(max_iterations):
+            if estop.stopped_since(estop_gen):
+                yield _usage_event()
+                yield {"type": "text_done", "text": estop.STOPPED_MSG}
+                return
             # Per-run token budget — stop before another expensive call.
             if turn_tokens["in"] + turn_tokens["out"] > MAX_TURN_TOKENS:
                 halt_reason = f"token budget reached (~{turn_tokens['in'] + turn_tokens['out']} tokens)"
@@ -1869,6 +1912,8 @@ class ClaudeBrain:
 
             async def _run(tu):
                 nonlocal screenshot_count
+                if estop.stopped_since(estop_gen):
+                    return tu, estop.STOPPED_MSG
                 if tu.id in after_approval:
                     return tu, ("Not executed: it was issued in the same turn as request_approval. Wait for the "
                                 "approval result, then issue it again if approved.")

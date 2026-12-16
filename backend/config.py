@@ -95,6 +95,9 @@ class Config:
     # Who answers "where is this element?" for the vision fallbacks: gemini | claude
     # (claude uses router.pick("vision"); override with CLAUDE_MODEL_VISION).
     VISION_PROVIDER: str = os.getenv("JARVIS_VISION_PROVIDER", "gemini").lower()
+    # Global emergency-stop hotkey (Windows): cancels the running task and all input.
+    ESTOP: bool = os.getenv("JARVIS_ESTOP", "1") == "1"
+    ESTOP_HOTKEY: str = os.getenv("JARVIS_ESTOP_HOTKEY", "ctrl+alt+shift+q")
 
     # ── Gemini ────────────────────────────────────────────────
     GEMINI_MODEL: str = "gemini-2.0-flash"

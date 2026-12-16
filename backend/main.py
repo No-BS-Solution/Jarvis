@@ -181,6 +181,16 @@ async def lifespan(app: FastAPI):
     # Start sleep prevention on macOS
     _start_sleep_prevention()
 
+    # Emergency stop: the hotkey thread hops onto this loop to cancel active queries.
+    import estop
+    _loop = asyncio.get_running_loop()
+
+    def _cancel_active():
+        for t in list(_active_tasks.values()):
+            t.cancel()
+    estop.on_stop(lambda: _loop.call_soon_threadsafe(_cancel_active))
+    estop.start_hotkey_listener()
+
     log.info("─" * 50)
     log.info("🔍 Running startup health checks...")
     log.info("─" * 50)
