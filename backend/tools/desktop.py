@@ -97,8 +97,19 @@ DESKTOP_TOOLS: list[dict] = [
     },
     {
         "name": "get_screen_state",
-        "description": "Capture the current screen so you can see what's on it before acting. Returns an image; give click/scroll coordinates within THIS image.",
-        "input_schema": {"type": "object", "properties": {}},
+        "description": (
+            "Capture the screen so you can see it before acting. Returns an image; give click/scroll coordinates "
+            "within THIS image. scope='window' captures only the active window (fewer tokens, sharper). "
+            "marks=true draws numbered boxes on the window's controls and lists them — then click one exactly "
+            "with ui_click(target='#N') instead of guessing pixels."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "enum": ["screen", "window"], "default": "screen"},
+                "marks": {"type": "boolean", "default": False},
+            },
+        },
     },
 ]
 
@@ -115,23 +126,83 @@ def _num(v) -> int:
     return int(float(s))
 
 
-def _capture_scaled() -> tuple[str, int, int]:
-    """Grab the primary monitor, remember scale+offset, return (b64, img_w, img_h)."""
+def _foreground_box(full_w: int, full_h: int) -> tuple[int, int, int, int] | None:
+    """Visible bounds of the foreground window in capture pixels, clamped to the screen."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        hwnd = ctypes.windll.user32.GetForegroundWindow()
+        r = wintypes.RECT()
+        # DWM extended frame bounds = what you actually see (no invisible resize borders), physical px.
+        if ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)) != 0:
+            return None
+    except Exception:
+        return None
+    box = (max(0, r.left), max(0, r.top), min(full_w, r.right), min(full_h, r.bottom))
+    if box[2] - box[0] < 200 or box[3] - box[1] < 150:
+        return None  # minimised, off the primary monitor, or a tiny popup: show the whole screen
+    return box
+
+
+def _capture_scaled(scope: str = "screen", marks: bool = False) -> tuple[str, int, int, str]:
+    """Grab the primary monitor (or just the active window), remember scale+offset,
+    optionally draw numbered control marks. → (b64, img_w, img_h, marks_text)."""
     global _scale_x, _scale_y, _off_x, _off_y
     t0 = time.perf_counter()
-    img, _off_x, _off_y = capture.grab()
+    img, mon_left, mon_top = capture.grab()
     t1 = time.perf_counter()
-    img = capture.downscale(img)
     # Map image px → pyautogui's own coordinate space (not the capture's), so clicks
     # land right whether or not the process ended up DPI-aware at 125%/150% scaling.
     sw, sh = pyautogui.size()
-    _scale_x = sw / img.width
-    _scale_y = sh / img.height
-    b64 = capture.to_b64(capture.encode(img))
+    kx, ky = sw / img.width, sh / img.height
+    box = (_foreground_box(img.width, img.height) if scope == "window" else None) or (0, 0, img.width, img.height)
+    shot = capture.downscale(img.crop(box) if box != (0, 0, img.width, img.height) else img)
+    sx, sy = (box[2] - box[0]) / shot.width, (box[3] - box[1]) / shot.height  # capture px per image px
+    _scale_x, _scale_y = sx * kx, sy * ky
+    _off_x, _off_y = round((mon_left + box[0]) * kx), round((mon_top + box[1]) * ky)
+    legend = _draw_marks(shot, box, sx, sy) if marks else ""
+    b64 = capture.to_b64(capture.encode(shot))
     t2 = time.perf_counter()
     log.info(f"⏱ capture={(t1 - t0) * 1000:.0f}ms encode={(t2 - t1) * 1000:.0f}ms "
-             f"({len(b64) * 3 // 4 // 1024}KB {img.width}x{img.height})")
-    return b64, img.width, img.height
+             f"({len(b64) * 3 // 4 // 1024}KB {shot.width}x{shot.height}{' window' if box[0] or box[1] else ''}"
+             f"{' marks' if legend else ''})")
+    return b64, shot.width, shot.height, legend
+
+
+def _draw_marks(shot, box, sx: float, sy: float, limit: int = 60) -> str:
+    """Set-of-marks: number the active window's on-screen controls on the image and
+    register the same numbers as ui_click '#N' refs. Returns the legend text."""
+    try:
+        from PIL import ImageDraw
+        from tools import win_control as wc
+        controls = wc._scan(wc._find_window(""))
+    except Exception as e:
+        log.info(f"marks unavailable: {e}")
+        return ""
+    draw = ImageDraw.Draw(shot)
+    wc._refs.clear()
+    lines = []
+    for ctype, name, e in controls:
+        try:
+            if e.CachedIsOffscreen:
+                continue
+            r = e.CachedBoundingRectangle
+        except Exception:
+            continue
+        x0, y0 = (r.left - box[0]) / sx, (r.top - box[1]) / sy
+        x1, y1 = (r.right - box[0]) / sx, (r.bottom - box[1]) / sy
+        if x1 - x0 < 4 or y1 - y0 < 4 or x1 < 0 or y1 < 0 or x0 > shot.width or y0 > shot.height:
+            continue
+        n = len(lines) + 1
+        wc._refs[n] = e
+        draw.rectangle([x0, y0, x1, y1], outline=(255, 0, 180), width=2)
+        tag = str(n)
+        draw.rectangle([x0, y0, x0 + 7 * len(tag) + 4, y0 + 13], fill=(255, 0, 180))
+        draw.text((x0 + 2, y0), tag, fill=(255, 255, 255))
+        lines.append(f"  #{n} [{ctype}] {name[:60]}")
+        if n >= limit:
+            break
+    return ("Numbered controls (click with ui_click(target='#N')):\n" + "\n".join(lines)) if lines else ""
 
 
 def _resolve_xy(x, y) -> tuple[int, int]:
@@ -177,7 +248,7 @@ async def execute_desktop_tool(name: str, inputs: dict) -> str | dict:
         if not _PYAUTOGUI_OK:
             return "Desktop capture unavailable (no display?)."
         try:
-            b64, w, h = _capture_scaled()
+            b64, w, h, legend = _capture_scaled(inputs.get("scope", "screen"), bool(inputs.get("marks")))
             state = _last_shot.get()
             digest = hashlib.blake2b(b64.encode("ascii"), digest_size=16).digest()
             if state is not None and state.get("digest") == digest:
@@ -186,7 +257,8 @@ async def execute_desktop_tool(name: str, inputs: dict) -> str | dict:
             if state is not None:
                 state["digest"] = digest
             return {
-                "text": f"Screen captured. The image is {w}x{h}px — give click/scroll coordinates within this image.",
+                "text": f"Screen captured. The image is {w}x{h}px — give click/scroll coordinates within this image."
+                        + (f"\n{legend}" if legend else ""),
                 "screenshot_b64": b64,
             }
         except Exception as e:
