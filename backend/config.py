@@ -70,6 +70,10 @@ class Config:
     CLAUDE_MODEL: str = os.getenv("CLAUDE_MODEL", "claude-sonnet-4-6")
     CLAUDE_MAX_TOKENS: int = 4096
 
+    # ── Desktop control speed (each toggle: "1" on, "0" off) ──
+    # Direct clicks + clipboard-paste typing instead of Bezier moves / ~60wpm typing.
+    FAST_INPUT: bool = os.getenv("JARVIS_FAST_INPUT", "1") == "1"
+
     # ── Gemini ────────────────────────────────────────────────
     GEMINI_MODEL: str = "gemini-2.0-flash"
     GEMINI_MAX_TOKENS: int = 4096

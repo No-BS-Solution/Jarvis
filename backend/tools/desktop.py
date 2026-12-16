@@ -34,8 +34,10 @@ except Exception:
 try:
     import pyautogui
 
+    from config import cfg
+
     pyautogui.FAILSAFE = True
-    pyautogui.PAUSE = 0.3
+    pyautogui.PAUSE = 0 if cfg.FAST_INPUT else 0.3
     _PYAUTOGUI_OK = True
 except Exception as e:  # pragma: no cover
     pyautogui = None  # type: ignore
@@ -202,7 +204,11 @@ async def execute_desktop_tool(name: str, inputs: dict) -> str | dict:
             if inputs.get("clear_first"):
                 pyautogui.hotkey("ctrl", "a")
             text = inputs["text"]
-            pyautogui.write(text, interval=0.03)
+            if cfg.FAST_INPUT:
+                from tools.human_mouse import paste_text
+                paste_text(text)
+            else:
+                pyautogui.write(text, interval=0.03)
             preview = text[:50] + ("…" if len(text) > 50 else "")
             return f"Typed: {preview}"
 
