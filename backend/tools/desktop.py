@@ -15,21 +15,11 @@ Windows with display scaling those differ again. We handle this by:
 
 from __future__ import annotations
 
-import base64
-import io
 import logging
 
-log = logging.getLogger("jarvis.desktop")
+from tools import capture  # sets DPI awareness — must import before pyautogui
 
-# ── DPI awareness (Windows) so screenshot pixels == pyautogui pixels ──
-try:
-    import ctypes
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PER_MONITOR_AWARE_V2
-    except Exception:
-        ctypes.windll.user32.SetProcessDPIAware()
-except Exception:
-    pass  # non-Windows or already set
+log = logging.getLogger("jarvis.desktop")
 
 try:
     import pyautogui
@@ -43,10 +33,6 @@ except Exception as e:  # pragma: no cover
     pyautogui = None  # type: ignore
     _PYAUTOGUI_OK = False
     log.warning(f"pyautogui unavailable ({e}); desktop tools will report errors when used.")
-
-# Target width for the image we send the model. 1440 keeps dense UIs (email
-# lists, web apps) legible enough to READ text from the screenshot.
-_TARGET_W = 1440
 
 # Remembered from the last get_screen_state so click/scroll can map back.
 _scale_x = 1.0
@@ -129,26 +115,14 @@ def _num(v) -> int:
 def _capture_scaled() -> tuple[str, int, int]:
     """Grab the primary monitor, remember scale+offset, return (b64, img_w, img_h)."""
     global _scale_x, _scale_y, _off_x, _off_y
-    import mss
-    from PIL import Image
-
-    with mss.mss() as sct:
-        mon = sct.monitors[1]  # primary
-        raw = sct.grab(mon)
-        img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-
-    real_w, real_h = img.width, img.height
-    _off_x, _off_y = mon["left"], mon["top"]
-
-    if real_w > _TARGET_W:
-        scale = _TARGET_W / real_w
-        img = img.resize((_TARGET_W, int(real_h * scale)))
-    _scale_x = real_w / img.width
-    _scale_y = real_h / img.height
-
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return base64.b64encode(buf.getvalue()).decode("utf-8"), img.width, img.height
+    img, _off_x, _off_y = capture.grab()
+    img = capture.downscale(img)
+    # Map image px → pyautogui's own coordinate space (not the capture's), so clicks
+    # land right whether or not the process ended up DPI-aware at 125%/150% scaling.
+    sw, sh = pyautogui.size()
+    _scale_x = sw / img.width
+    _scale_y = sh / img.height
+    return capture.to_b64(capture.encode(img)), img.width, img.height
 
 
 def _resolve_xy(x, y) -> tuple[int, int]:

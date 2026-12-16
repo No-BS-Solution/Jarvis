@@ -33,6 +33,7 @@ from credentials.vault import decrypt_credentials
 
 # Reuse the existing Claude tool registry + executor without modifying it.
 from brain.claude import TOOLS as BASE_TOOLS, _execute_tool as _execute_base_tool, _build_system_prompt
+from tools import capture
 from tools.desktop import DESKTOP_TOOLS, DESKTOP_TOOL_NAMES, execute_desktop_tool
 
 log = logging.getLogger("jarvis.worker")
@@ -363,7 +364,7 @@ class Worker:
                 content: list[dict] = [{"type": "text", "text": result_str}]
                 if screenshot_b64:
                     content.append({"type": "image", "source": {"type": "base64",
-                                    "media_type": "image/png", "data": screenshot_b64}})
+                                    "media_type": capture.media_type(screenshot_b64), "data": screenshot_b64}})
                 tool_results.append({"type": "tool_result", "tool_use_id": tu.id, "content": content})
 
             messages.append({"role": "user", "content": tool_results})

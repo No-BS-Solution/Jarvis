@@ -73,6 +73,12 @@ class Config:
     # ── Desktop control speed (each toggle: "1" on, "0" off) ──
     # Direct clicks + clipboard-paste typing instead of Bezier moves / ~60wpm typing.
     FAST_INPUT: bool = os.getenv("JARVIS_FAST_INPUT", "1") == "1"
+    # Screenshot pipeline: capture backend (auto = dxcam if installed, else mss),
+    # and what we send the model (jpeg|png, longest side, JPEG quality).
+    CAPTURE_BACKEND: str = os.getenv("JARVIS_CAPTURE_BACKEND", "auto").lower()
+    SHOT_FORMAT: str = os.getenv("JARVIS_SHOT_FORMAT", "jpeg").lower()
+    SHOT_MAX_SIDE: int = int(os.getenv("JARVIS_SHOT_MAX_SIDE", "1280"))
+    SHOT_JPEG_QUALITY: int = int(os.getenv("JARVIS_SHOT_JPEG_QUALITY", "70"))
 
     # ── Gemini ────────────────────────────────────────────────
     GEMINI_MODEL: str = "gemini-2.0-flash"
