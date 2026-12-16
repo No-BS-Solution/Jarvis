@@ -13,6 +13,7 @@ import logging
 import platform
 import re
 import subprocess
+import time
 import uuid
 import webbrowser
 from contextvars import ContextVar
@@ -1723,6 +1724,7 @@ class ClaudeBrain:
         # HRM) legitimately run long. Env-overridable.
         max_iterations = int(os.getenv("JARVIS_MAX_ITERATIONS", "80"))
         full_text = ""
+        timing = {"t0": time.perf_counter(), "api": 0.0, "tools": 0.0, "steps": 0}
 
         # ── Cost controls ──
         last_user = next((m.get("content") for m in reversed(claude_messages)
@@ -1752,6 +1754,9 @@ class ClaudeBrain:
                 pass
 
         def _usage_event():
+            # Called exactly once per turn, on every exit path → log the task total here.
+            log.info(f"⏱ task total {time.perf_counter() - timing['t0']:.2f}s — {timing['steps']} model calls, "
+                     f"api {timing['api']:.2f}s, tools {timing['tools']:.2f}s")
             return {"type": "usage", "model": model,
                     "input": turn_tokens["in"], "output": turn_tokens["out"],
                     "cache_read": turn_tokens["cache_read"],
@@ -1853,7 +1858,7 @@ class ClaudeBrain:
             _apply_message_cache(claude_messages)
 
             step_model = _pick_step_model(model, prev_batch_gui, escalated)
-            log.info(f"step {step}: model={step_model}")
+            t_api = time.perf_counter()
 
             # Stream tokens so the UI types the answer out cinematically.
             try:
@@ -1881,6 +1886,10 @@ class ClaudeBrain:
 
             # Account tokens (incl. cache reads/writes) for the budget + cost display.
             _account(getattr(response, "usage", None), step_model)
+            api_s = time.perf_counter() - t_api
+            timing["api"] += api_s
+            timing["steps"] += 1
+            log.info(f"⏱ step {step} model={step_model} api={api_s * 1000:.0f}ms")
 
             for block in response.content:
                 if block.type == "tool_use":
@@ -1923,10 +1932,13 @@ class ClaudeBrain:
                         return tu, ("📷 Screenshot budget reached for this task. Rely on what you've already "
                                     "seen, use text tools (ui_inspect / read_file / web_search), or hand back to the user.")
                     screenshot_count += 1
+                t_tool = time.perf_counter()
                 res = await run_tool(tu.name, lambda: _execute_tool(tu.name, tu.input))
+                log.info(f"⏱ step {step} tool {tu.name} {(time.perf_counter() - t_tool) * 1000:.0f}ms")
                 return tu, res
 
             blocks_by_id: dict[str, dict] = {}
+            t_batch = time.perf_counter()
             tasks = [asyncio.ensure_future(_run(tu)) for tu in tool_uses]
             for fut in asyncio.as_completed(tasks):
                 tool_use, result = await fut
@@ -1978,6 +1990,7 @@ class ClaudeBrain:
                 }
 
             prev_batch_gui = all(tu.name in GUI_STEP_TOOLS for tu in tool_uses)
+            timing["tools"] += time.perf_counter() - t_batch
 
             # Reassemble in the order Claude issued the calls.
             tool_results = [blocks_by_id[tu.id] for tu in tool_uses]
