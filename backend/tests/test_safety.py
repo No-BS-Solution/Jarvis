@@ -93,3 +93,21 @@ async def test_risky_click_by_ref_is_gated_by_real_name(monkeypatch):
     claude._turn_approvals.set({})
     out = await claude._execute_tool("ui_click", {"target": "#12"})
     assert "DENIED" in out and asked == ["Click 'Send'"]
+
+
+async def test_estop_blocks_action_already_queued_on_desktop_lock(monkeypatch):
+    import asyncio
+    ran = []
+
+    async def fake(name, inp):
+        ran.append(name)
+        await asyncio.sleep(0.05)  # second action is queued on the desktop lock meanwhile
+        if name == "click":
+            estop.trigger()
+        return "ok"
+    monkeypatch.setattr(claude, "_execute_tool", fake)
+    brain = make_brain([
+        FakeResponse([tool_use("click", {"x": 1, "y": 1}, "a"), tool_use("hotkey", {"keys": ["enter"]}, "b")], "tool_use"),
+        FakeResponse([text("done")], "end_turn")])
+    await _drive(brain)
+    assert ran == ["click"]
