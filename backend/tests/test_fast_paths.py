@@ -19,8 +19,12 @@ def test_open_url_only_http(monkeypatch):
     monkeypatch.setattr(fast_paths.webbrowser, "open", lambda u, new=0: opened.append(u))
     assert "Refused" in fast_paths.open_url("javascript:alert(1)")
     assert "Refused" in fast_paths.open_url("file:///C:/Windows/System32")
+    assert "Refused" in fast_paths.open_url("shell:startup")
     fast_paths.open_url("www.youtube.com")
-    assert opened == ["https://www.youtube.com"]
+    fast_paths.open_url("msteams:/l/chat/0/0?users=ana@htecgroup.com&message=hi")
+    fast_paths.open_url("mailto:ana@x.com?subject=Hi")
+    assert opened == ["https://www.youtube.com", "msteams:/l/chat/0/0?users=ana@htecgroup.com&message=hi",
+                      "mailto:ana@x.com?subject=Hi"]
 
 
 async def test_play_youtube_opens_first_result_or_falls_back(monkeypatch):

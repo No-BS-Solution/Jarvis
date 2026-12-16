@@ -700,8 +700,11 @@ TOOLS: list[dict] = [
     {
         "name": "open_url",
         "description": (
-            "Open a specific http(s) web page in the user's default browser (new tab). Use when you already "
-            "know the URL. Not for looking things up — use web_search for that."
+            "Open a known web page in the user's default browser (new tab), or an app deep link that jumps "
+            "straight to the right screen: msteams:/l/chat/0/0?users=<email>&message=<urlencoded draft> (Teams "
+            "chat with a draft typed in), mailto:<to>?subject=<s>&body=<b> (new email draft), "
+            "spotify:search:<query>, ms-settings:<page> (e.g. ms-settings:display). Not for looking things up — "
+            "use web_search for that. Drafts are NOT sent; sending still needs approval."
         ),
         "input_schema": {
             "type": "object",
@@ -1120,8 +1123,11 @@ def _build_system_prompt() -> str:
         + (
             "⚡ FAST PATHS — try these BEFORE any screenshot or clicking: play_youtube(query) plays a song/video "
             "on YouTube in one call (it opens the first result, which autoplays — do NOT screenshot or click "
-            "afterwards to check); open_url(url) opens a known web page in the user's browser. A new tab is fine "
-            "for these. Only fall back to get_screen_state + click if a fast path reports a failure.\n"
+            "afterwards to check); open_url(url) opens a known web page OR jumps straight into an app: a Teams "
+            "chat with a person and a typed draft (msteams:/l/chat/0/0?users=<email>&message=<text>), a new email "
+            "draft (mailto:), Spotify search (spotify:search:<q>), or a Windows Settings page (ms-settings:<page>) — "
+            "one call instead of navigating menus. A new tab is fine for these. Only fall back to get_screen_state "
+            "+ click if a fast path reports a failure.\n"
             if cfg.FAST_PATHS else ""
         ) +
         f"♻️ REUSE BEFORE OPENING — the user hates duplicate windows/tabs. BEFORE open_application, call "
