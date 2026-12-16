@@ -651,6 +651,40 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "read_calendar",
+        "description": (
+            "FASTEST way to get the user's work calendar: one call returns the day's meetings (with real start "
+            "times, recurring ones included) for EVERY connected Microsoft 365 account, straight from the server — "
+            "no Teams UI. Use this before opening Teams Calendar. Accounts it doesn't cover still need the Teams UI."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"day": {"type": "string", "description": "ISO date like '2026-12-17'. Omit for today."}},
+        },
+    },
+    {
+        "name": "read_work_mail",
+        "description": (
+            "Unread work (Microsoft 365 / Outlook) mail for every connected account in one call — sender, subject, "
+            "preview. Use this before opening the Outlook app."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "description": "Max messages per account (default 10)."}},
+        },
+    },
+    {
+        "name": "m365_connect",
+        "description": (
+            "Connect a Microsoft 365 work account so read_calendar / read_work_mail can use it. Returns a "
+            "microsoft.com/devicelogin code: relay it to the user — THEY sign in in their own browser."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"label": {"type": "string", "description": "Short account name, e.g. 'htec'."}},
+        },
+    },
+    {
         "name": "play_youtube",
         "description": (
             "Play a song/video on YouTube in ONE call, no screenshots: finds the first search result headlessly "
@@ -823,6 +857,8 @@ TOOLS: list[dict] = [
 _EXCLUDE_FROM_CHAT = {"browser_agent", "smart_browser_execute"}
 if not cfg.FAST_PATHS:
     _EXCLUDE_FROM_CHAT |= {"play_youtube", "open_url"}
+if not cfg.GRAPH_CLIENT_ID:
+    _EXCLUDE_FROM_CHAT |= {"read_calendar", "read_work_mail", "m365_connect"}
 
 
 def _dedupe_by_name(tools: list[dict]) -> list[dict]:
@@ -966,6 +1002,14 @@ def _build_system_prompt() -> str:
         f"the DESKTOP app: open_application('figma') then ui_focus('Figma') → ui_inspect → ui_click/ui_type. NEVER "
         f"open its website, NEVER click a browser bookmark/tab for it, and NEVER try to log in on the web — the "
         f"desktop app is already signed in. Only fall back to the browser if opening the desktop app truly fails.\n\n"
+        + (
+            "⚡ CALENDAR & WORK MAIL FAST PATH: call read_calendar and read_work_mail FIRST (together, in one "
+            "turn). For every account they return data for, use that and SKIP the Teams Calendar / Outlook UI steps "
+            "for that account — it is the same data, seconds instead of minutes. Use the UI only for accounts they "
+            "report as missing or erroring (unread Teams CHATS still need the Teams UI). If they say "
+            "M365_NOT_CONNECTED, offer once to connect (m365_connect) and carry on with the UI.\n"
+            if cfg.GRAPH_CLIENT_ID else ""
+        ) +
         f"EMAIL & CALENDAR:\n"
         f"📅🌅 DAILY ROUTINE — this ONE routine covers BOTH phrasings:\n"
         f"  • \"WHAT DO I HAVE TODAY\" / my day / my schedule / agenda / what's on today → run steps 1–6.\n"
@@ -1380,6 +1424,14 @@ async def _execute_tool(name: str, input_data: dict) -> str | dict:
 
         if name == "open_application":
             return _open_application(input_data.get("app", ""))
+
+        if name in ("read_calendar", "read_work_mail", "m365_connect"):
+            from tools import m365
+            if name == "read_calendar":
+                return await m365.read_calendar(input_data.get("day", ""))
+            if name == "read_work_mail":
+                return await m365.read_mail(int(input_data.get("limit", 10)))
+            return await m365.connect(input_data.get("label", "work"))
 
         if name == "open_url":
             from tools.fast_paths import open_url
