@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from contextvars import ContextVar
 
 from tools import capture  # sets DPI awareness — must import before pyautogui
@@ -117,14 +118,20 @@ def _num(v) -> int:
 def _capture_scaled() -> tuple[str, int, int]:
     """Grab the primary monitor, remember scale+offset, return (b64, img_w, img_h)."""
     global _scale_x, _scale_y, _off_x, _off_y
+    t0 = time.perf_counter()
     img, _off_x, _off_y = capture.grab()
+    t1 = time.perf_counter()
     img = capture.downscale(img)
     # Map image px → pyautogui's own coordinate space (not the capture's), so clicks
     # land right whether or not the process ended up DPI-aware at 125%/150% scaling.
     sw, sh = pyautogui.size()
     _scale_x = sw / img.width
     _scale_y = sh / img.height
-    return capture.to_b64(capture.encode(img)), img.width, img.height
+    b64 = capture.to_b64(capture.encode(img))
+    t2 = time.perf_counter()
+    log.info(f"⏱ capture={(t1 - t0) * 1000:.0f}ms encode={(t2 - t1) * 1000:.0f}ms "
+             f"({len(b64) * 3 // 4 // 1024}KB {img.width}x{img.height})")
+    return b64, img.width, img.height
 
 
 def _resolve_xy(x, y) -> tuple[int, int]:
@@ -191,10 +198,15 @@ async def execute_desktop_tool(name: str, inputs: dict) -> str | dict:
 
     try:
         before = capture.thumb() if cfg.SETTLE else None
+        t0 = time.perf_counter()
         msg = _act(name, inputs)
+        act_ms = (time.perf_counter() - t0) * 1000
+        settle = ""
         if before is not None and not msg.startswith("Unknown"):
             secs, outcome = await capture.wait_until_stable(before)
             msg += f" — screen {outcome} ({secs:.2f}s)"
+            settle = f" settle={secs * 1000:.0f}ms ({outcome})"
+        log.info(f"⏱ {name} action={act_ms:.0f}ms{settle}")
         return msg
     except Exception as e:
         log.error(f"Desktop tool '{name}' failed: {e}")
