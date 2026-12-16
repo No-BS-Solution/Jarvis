@@ -1956,66 +1956,9 @@ class ClaudeBrain:
             step_model = _pick_step_model(model, prev_batch_gui, escalated)
             t_api = time.perf_counter()
 
-            # Stream tokens so the UI types the answer out cinematically.
-            try:
-                async with self.client.messages.stream(
-                    model=step_model,
-                    max_tokens=cfg.CLAUDE_MAX_TOKENS,
-                    system=system_for_call,
-                    tools=active_tools,
-                    messages=claude_messages,
-                ) as stream:
-                    async for delta in stream.text_stream:
-                        text_parts.append(delta)
-                        yield {"type": "text_delta", "text": delta}
-                    response = await stream.get_final_message()
-            except Exception:
-                # Fallback to non-streaming if streaming isn't available.
-                response = await self.client.messages.create(
-                    model=step_model, max_tokens=cfg.CLAUDE_MAX_TOKENS,
-                    system=system_for_call, tools=active_tools, messages=claude_messages,
-                )
-                for block in response.content:
-                    if block.type == "text":
-                        text_parts.append(block.text)
-                        yield {"type": "text_delta", "text": block.text}
-
-            # Account tokens (incl. cache reads/writes) for the budget + cost display.
-            _account(getattr(response, "usage", None), step_model)
-            api_s = time.perf_counter() - t_api
-            timing["api"] += api_s
-            timing["steps"] += 1
-            log.info(f"⏱ step {step} model={step_model} api={api_s * 1000:.0f}ms")
-
-            for block in response.content:
-                if block.type == "tool_use":
-                    tool_uses.append(block)
-
-            full_text = "".join(text_parts)
-
-            if response.stop_reason == "end_turn" or not tool_uses:
-                if record_routine:
-                    routines.maybe_save(last_user, trace)
-                yield _usage_event()
-                yield {"type": "text_done", "text": full_text}
-                return
-
-            # Add assistant turn
-            claude_messages.append({"role": "assistant", "content": response.content})
-
-            # ── Execute tools — in PARALLEL across lanes ──────────────
-            # Claude often returns several independent tool calls in one turn
-            # (e.g. read_emails + web_search). Run them concurrently: API/text
-            # tools fan out, desktop-control tools serialize behind the shared
-            # desktop lock (one physical screen). Results are streamed to the UI
-            # as each completes, then reassembled in the original order the API
-            # requires.
-            # Announce every call up front so the UI shows them all as started.
-            for tool_use in tool_uses:
-                yield {"type": "tool_call", "tool": tool_use.name, "input": tool_use.input}
-
-            approval_at = next((i for i, tu in enumerate(tool_uses) if tu.name == "request_approval"), None)
-            after_approval = {tu.id for tu in tool_uses[approval_at + 1:]} if approval_at is not None else set()
+            # Anything issued after request_approval in the same reply must wait for the answer.
+            approval_seen = False
+            after_approval: set[str] = set()
 
             async def _run(tu):
                 nonlocal screenshot_count
@@ -2031,14 +1974,95 @@ class ClaudeBrain:
                                     "seen, use text tools (ui_inspect / read_file / web_search), or hand back to the user.")
                     screenshot_count += 1
                 t_tool = time.perf_counter()
-                res = await run_tool(tu.name, lambda: _execute_tool(tu.name, tu.input))
+
+                async def _exec():
+                    # Re-check AFTER the desktop lock is acquired: a queued action must not
+                    # fire once the emergency stop has been pressed while it waited.
+                    if estop.stopped_since(estop_gen):
+                        return estop.STOPPED_MSG
+                    return await _execute_tool(tu.name, tu.input)
+                res = await run_tool(tu.name, _exec)
                 log.info(f"⏱ step {step} tool {tu.name} {(time.perf_counter() - t_tool) * 1000:.0f}ms")
                 return tu, res
 
+            # ── Execute tools — in PARALLEL across lanes, starting EARLY ──
+            # Each tool starts the moment its tool_use block finishes streaming, while
+            # the model is still writing the next ones (a click runs while the type +
+            # Enter that follow it are being generated). API/text tools fan out;
+            # desktop tools serialize behind the shared desktop lock in issue order
+            # (one physical screen). Results are reassembled in issue order after.
+            started: dict[str, asyncio.Future] = {}
+
+            def _start(tu):
+                nonlocal approval_seen
+                if approval_seen:
+                    after_approval.add(tu.id)
+                approval_seen = approval_seen or tu.name == "request_approval"
+                started[tu.id] = asyncio.ensure_future(_run(tu))
+                return {"type": "tool_call", "tool": tu.name, "input": tu.input}
+
+            # Stream tokens so the UI types the answer out cinematically.
+            try:
+                async with self.client.messages.stream(
+                    model=step_model,
+                    max_tokens=cfg.CLAUDE_MAX_TOKENS,
+                    system=system_for_call,
+                    tools=active_tools,
+                    messages=claude_messages,
+                ) as stream:
+                    async for event in stream:
+                        if event.type == "text":
+                            text_parts.append(event.text)
+                            yield {"type": "text_delta", "text": event.text}
+                        elif event.type == "content_block_stop" and event.content_block.type == "tool_use":
+                            yield _start(event.content_block)
+                    response = await stream.get_final_message()
+            except Exception:
+                if started:
+                    raise  # tools already ran — re-requesting would run them twice
+                # Fallback to non-streaming if streaming isn't available.
+                response = await self.client.messages.create(
+                    model=step_model, max_tokens=cfg.CLAUDE_MAX_TOKENS,
+                    system=system_for_call, tools=active_tools, messages=claude_messages,
+                )
+                for block in response.content:
+                    if block.type == "text":
+                        text_parts.append(block.text)
+                        yield {"type": "text_delta", "text": block.text}
+
+            # Account tokens (incl. cache reads/writes) for the budget + cost display.
+            _account(getattr(response, "usage", None), step_model)
+            api_s = time.perf_counter() - t_api
+            timing["api"] += api_s
+            timing["steps"] += 1
+            log.info(f"⏱ step {step} model={step_model} api={api_s * 1000:.0f}ms"
+                     + (f" ({len(started)} tool(s) started early)" if started else ""))
+
+            for block in response.content:
+                if block.type == "tool_use":
+                    tool_uses.append(block)
+
+            full_text = "".join(text_parts)
+
+            if not tool_uses:
+                if record_routine:
+                    routines.maybe_save(last_user, trace)
+                yield _usage_event()
+                yield {"type": "text_done", "text": full_text}
+                return
+
+            # Add assistant turn
+            claude_messages.append({"role": "assistant", "content": response.content})
+
+            # Non-streaming path (or a block the stream didn't surface): start the rest now.
+            for tool_use in tool_uses:
+                if tool_use.id not in started:
+                    yield _start(tool_use)
+
             blocks_by_id: dict[str, dict] = {}
             traced: dict[str, tuple[dict, str]] = {}
-            t_batch = time.perf_counter()
-            tasks = [asyncio.ensure_future(_run(tu)) for tu in tool_uses]
+            t_batch = time.perf_counter()  # wall time spent waiting on tools after the reply ended
+            tasks = [started[tu.id] for tu in tool_uses]
             for fut in asyncio.as_completed(tasks):
                 tool_use, result = await fut
 
