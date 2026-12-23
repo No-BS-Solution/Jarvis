@@ -1076,9 +1076,10 @@ class GeminiBrain:
                 # If this was a screenshot, also add the image so Gemini can SEE it
                 if screenshot_b64:
                     import base64 as b64_mod
+                    from tools.capture import media_type
                     img_bytes = b64_mod.b64decode(screenshot_b64)
                     function_response_parts.append(
-                        types.Part.from_bytes(data=img_bytes, mime_type="image/png")
+                        types.Part.from_bytes(data=img_bytes, mime_type=media_type(img_bytes))
                     )
 
             # Add tool results as user turn and loop

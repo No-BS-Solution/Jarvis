@@ -1,15 +1,14 @@
 """JARVIS — Layer 3 Vision Navigator Fallback
 
 Only called when HTML parsing and browser-use fail. Takes screenshot,
-sends to Gemini, gets coordinates, executes human_click.
+sends to Gemini (or Claude, JARVIS_VISION_PROVIDER=claude), gets coordinates,
+executes human_click.
 """
 
 from __future__ import annotations
 
 import logging
 import json
-import base64
-import io
 import asyncio
 from PIL import Image
 
@@ -17,6 +16,7 @@ import cv2
 from google import genai
 from google.genai import types
 
+from tools import capture
 from tools.screen_vision import capture_screen, get_screen_scale
 from tools.human_mouse import human_click
 from config import cfg
@@ -41,9 +41,61 @@ Respond ONLY with JSON:
 If confidence < 0.7, set x and y to -1.
 """
 
+async def _ask_gemini(prompt: str, img_bytes: bytes) -> str:
+    client = genai.Client(api_key=cfg.GEMINI_API_KEY)
+    contents = [
+        types.Content(
+            role="user",
+            parts=[
+                types.Part.from_text(text=prompt),
+                types.Part.from_bytes(data=img_bytes, mime_type=capture.media_type(img_bytes))
+            ]
+        )
+    ]
+    response = await asyncio.to_thread(
+        client.models.generate_content,
+        model=cfg.GEMINI_MODEL,
+        contents=contents,
+        config=types.GenerateContentConfig(
+            temperature=0.1,
+            response_mime_type="application/json"
+        )
+    )
+    return response.candidates[0].content.parts[0].text
+
+
+async def _ask_claude(prompt: str, img_bytes: bytes) -> str:
+    import anthropic
+    from brain import router
+    client = anthropic.AsyncAnthropic(api_key=cfg.ANTHROPIC_API_KEY)
+    resp = await client.messages.create(
+        model=router.pick("vision"),
+        max_tokens=400,
+        messages=[{"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": capture.media_type(img_bytes),
+                                         "data": capture.to_b64(img_bytes)}},
+            {"type": "text", "text": prompt},
+        ]}],
+    )
+    return "".join(b.text for b in resp.content if b.type == "text")
+
+
+async def ask_vision_json(prompt: str, img_bytes: bytes) -> dict:
+    """Send one screenshot + prompt to the configured vision provider and parse its JSON reply."""
+    ask = _ask_claude if cfg.VISION_PROVIDER == "claude" else _ask_gemini
+    text_resp = (await ask(prompt, img_bytes)).strip()
+    # Tolerate ```json fences or a sentence around the object (Claude has no JSON mode here).
+    start = min((i for i in (text_resp.find("{"), text_resp.find("[")) if i >= 0), default=0)
+    end = max(text_resp.rfind("}"), text_resp.rfind("]")) + 1 or len(text_resp)
+    data = json.loads(text_resp[start:end])
+    if isinstance(data, list):
+        data = data[0] if len(data) > 0 else {}
+    return data
+
+
 async def vision_navigate(instruction: str) -> bool:
     """
-    Take screenshot → send to Gemini Vision →
+    Take screenshot → send to the vision provider →
     get coordinates → human_click()
     Last resort only — logs reason layers 1+2 failed
     """
@@ -61,47 +113,12 @@ async def vision_navigate(instruction: str) -> bool:
         scale = max_dim / max(w, h)
         pil_img = pil_img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
         
-    buf = io.BytesIO()
-    pil_img.save(buf, format="PNG", optimize=True)
-    b64_data = base64.b64encode(buf.getvalue()).decode("utf-8")
-    
-    client = genai.Client(api_key=cfg.GEMINI_API_KEY)
+    img_bytes = capture.encode(pil_img)
     prompt = VISION_PROMPT.format(instruction=instruction)
-    
-    contents = [
-        types.Content(
-            role="user",
-            parts=[
-                types.Part.from_text(text=prompt),
-                types.Part.from_bytes(data=buf.getvalue(), mime_type="image/png")
-            ]
-        )
-    ]
-    
+
     try:
-        response = await asyncio.to_thread(
-            client.models.generate_content,
-            model=cfg.GEMINI_MODEL,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                temperature=0.1,
-                response_mime_type="application/json"
-            )
-        )
-        
-        text_resp = response.candidates[0].content.parts[0].text
-        text_resp = text_resp.strip()
-        if text_resp.startswith("```json"):
-            text_resp = text_resp[7:]
-        if text_resp.startswith("```"):
-            text_resp = text_resp[3:]
-        if text_resp.endswith("```"):
-            text_resp = text_resp[:-3]
-            
-        data = json.loads(text_resp)
-        if isinstance(data, list):
-            data = data[0] if len(data) > 0 else {}
-            
+        data = await ask_vision_json(prompt, img_bytes)
+
         confidence = data.get("confidence", 0.0)
         action = data.get("action")
         x = data.get("x", -1)

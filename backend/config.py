@@ -70,6 +70,44 @@ class Config:
     CLAUDE_MODEL: str = os.getenv("CLAUDE_MODEL", "claude-sonnet-4-6")
     CLAUDE_MAX_TOKENS: int = 4096
 
+    # ── Desktop control speed (each toggle: "1" on, "0" off) ──
+    # Direct clicks + clipboard-paste typing instead of Bezier moves / ~60wpm typing.
+    FAST_INPUT: bool = os.getenv("JARVIS_FAST_INPUT", "1") == "1"
+    # Screenshot pipeline: capture backend (auto = dxcam if installed, else mss),
+    # and what we send the model (jpeg|png, longest side, JPEG quality).
+    CAPTURE_BACKEND: str = os.getenv("JARVIS_CAPTURE_BACKEND", "auto").lower()
+    SHOT_FORMAT: str = os.getenv("JARVIS_SHOT_FORMAT", "jpeg").lower()
+    SHOT_MAX_SIDE: int = int(os.getenv("JARVIS_SHOT_MAX_SIDE", "1280"))
+    SHOT_JPEG_QUALITY: int = int(os.getenv("JARVIS_SHOT_JPEG_QUALITY", "70"))
+    # After click/type/hotkey/scroll, wait until the screen stops changing (max
+    # SETTLE_TIMEOUT s; give up early after SETTLE_QUIET s with no change at all).
+    SETTLE: bool = os.getenv("JARVIS_SETTLE", "1") == "1"
+    SETTLE_TIMEOUT: float = float(os.getenv("JARVIS_SETTLE_TIMEOUT", "2.0"))
+    SETTLE_QUIET: float = float(os.getenv("JARVIS_SETTLE_QUIET", "0.15"))
+    # Cheap GUI loop: after a batch of plain desktop actions, the next step runs on
+    # router.pick("gui_step") (Haiku; override CLAUDE_MODEL_GUI_STEP). Escalate to
+    # router.pick("agentic") (override CLAUDE_MODEL_AGENTIC) for the rest of the turn
+    # after GUI_ESCALATE_AFTER consecutive failed GUI actions or a ToolGuard nudge.
+    GUI_FAST_LOOP: bool = os.getenv("JARVIS_GUI_FAST_LOOP", "1") == "1"
+    GUI_ESCALATE_AFTER: int = int(os.getenv("JARVIS_GUI_ESCALATE_AFTER", "2"))
+    # Vision-free tools for common tasks: play_youtube, open_url.
+    FAST_PATHS: bool = os.getenv("JARVIS_FAST_PATHS", "1") == "1"
+    # Who answers "where is this element?" for the vision fallbacks: gemini | claude
+    # (claude uses router.pick("vision"); override with CLAUDE_MODEL_VISION).
+    VISION_PROVIDER: str = os.getenv("JARVIS_VISION_PROVIDER", "gemini").lower()
+    # Keep per-step context small: drop the agenda/email playbooks from the system
+    # prompt unless the conversation is about the day/calendar/email, and replace
+    # stale screen-state tool output (old ui_inspect lists…) with a stub.
+    LEAN_CONTEXT: bool = os.getenv("JARVIS_LEAN_CONTEXT", "1") == "1"
+    # Record a request's safe tool sequence and replay it next time without a
+    # model call per step (routines.py).
+    ROUTINES: bool = os.getenv("JARVIS_ROUTINES", "1") == "1"
+    # Microsoft 365 direct access (Graph): Azure app client id; empty = feature off.
+    GRAPH_CLIENT_ID: str = os.getenv("JARVIS_GRAPH_CLIENT_ID", "")
+    # Global emergency-stop hotkey (Windows): cancels the running task and all input.
+    ESTOP: bool = os.getenv("JARVIS_ESTOP", "1") == "1"
+    ESTOP_HOTKEY: str = os.getenv("JARVIS_ESTOP_HOTKEY", "ctrl+alt+shift+q")
+
     # ── Gemini ────────────────────────────────────────────────
     GEMINI_MODEL: str = "gemini-2.0-flash"
     GEMINI_MAX_TOKENS: int = 4096
